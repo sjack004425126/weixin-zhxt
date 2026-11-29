@@ -6,6 +6,8 @@ import logging
 import asyncio
 from typing import Optional, Dict, Any
 
+logger = logging.getLogger(__name__)
+
 # 微信 access_token 缓存配置
 WX_TOKEN_CACHE_KEY = "zhpt:wx:access_token"
 WX_TOKEN_EXPIRE = 7000  # 微信token有效期7200秒，提前200秒刷新
@@ -53,7 +55,7 @@ class WxUtils:
             }
             response = requests.get(WxUtils.WX_API['login_url'], params=data)
             result = response.json()
-            print(f"获取结果是: {result}")
+            logger.debug("jscode2session 返回 errcode=%s errmsg=%s", result.get('errcode'), result.get('errmsg'))
             # 检查微信登录是否成功
             if 'openid' in result and 'session_key' in result:
                 return {
@@ -61,11 +63,11 @@ class WxUtils:
                     'session_key': result['session_key']
                 }
             else:
-                print("微信登录失败:", result)
+                logger.warning("微信登录失败 errcode=%s errmsg=%s", result.get('errcode'), result.get('errmsg'))
                 return None
                 
         except Exception as e:
-            print("获取openid异常:", str(e))
+            logger.error("获取openid异常: %s", str(e))
             return None
 
     @staticmethod

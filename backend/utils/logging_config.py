@@ -190,7 +190,7 @@ class OptimizedLoggingConfig:
             }
             
         except Exception as e:
-            print(f"Failed to setup optimized logging: {e}")
+            logging.getLogger(__name__).error("Failed to setup optimized logging: %s", e)
             return {
                 'success': False,
                 'error': str(e)

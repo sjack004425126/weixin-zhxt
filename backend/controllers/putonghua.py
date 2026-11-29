@@ -1,0 +1,808 @@
+# -*- coding: utf-8 -*-
+"""
+普通话考试在线缴费 —— 小程序用户侧接口
+
+路由前缀：/pth
+
+认证方式
+--------
+两种方式二选一，最终都归一到同一个 Redis session（30 分钟）：
+    A. 微信手机号快捷登录：<button open-type="getPhoneNumber"> → phone_code
+    B. 手机短信验证码：手机号 + 短信码
+
+认证通过后，用认证到的手机号去「当前启用批次」的名单里匹配：
+    1. pth_person.phone == 手机号          → 本人
+    2. pth_person.phone_backup == 手机号   → 家长/联系人代缴
+    3. 都不匹配 → **拒绝**，不允许名单外缴费
+
+返回信封统一为 { success, msg, data }（见 utils/request.js）。
+"""
+from __future__ import annotations
+
+import json
+import logging
+from typing import Any, Dict, List, Optional
+
+from fastapi import APIRouter, Depends, File, Form, Header, HTTPException, Request, UploadFile
+from pydantic import BaseModel, Field
+from sqlalchemy.orm import Session
+
+from init.dependencies import DatabaseDep, RedisDep
+from models.putonghua_models import PthPayinfo, PthPerson, PthReport
+from services import putonghua_service as pth
+from services.minio_service import (
+    PTH_MATERIAL_EXTS,
+    PTH_MATERIAL_MAX_BYTES,
+    put_pthy_material,
+)
+from utils.wx_pay import WxPayUtil
+from utils.wx_utils import WxUtils
+
+logger = logging.getLogger(__name__)
+
+router = APIRouter(prefix="/pth", tags=["普通话考试缴费"])
+
+
+# ============================================================
+# 响应助手
+# ============================================================
+
+def _ok(data: Any = None, msg: str = "操作成功") -> Dict[str, Any]:
+    return {"success": True, "msg": msg, "data": data}
+
+
+def _err(msg: str, data: Any = None) -> Dict[str, Any]:
+    return {"success": False, "msg": msg, "data": data}
+
+
+# ============================================================
+# 请求模型
+# ============================================================
+
+class QuickAuthRequest(BaseModel):
+    """微信手机号快捷登录。
+
+    phone_code: <button open-type="getPhoneNumber"> 返回的 e.detail.code
+    login_code: wx.login() 返回的 code（用来换 openid，用于发起支付）
+    """
+    phone_code: str = Field(..., description="getPhoneNumber 返回的 code")
+    login_code: str = Field(default="", description="wx.login() 返回的 code")
+
+
+class SendSmsRequest(BaseModel):
+    phone: str = Field(..., description="手机号")
+
+
+class VerifySmsRequest(BaseModel):
+    phone: str = Field(..., description="手机号")
+    code: str = Field(..., description="短信验证码")
+    login_code: str = Field(default="", description="wx.login() 返回的 code")
+
+
+class CreateOrderRequest(BaseModel):
+    id_type: str = Field(..., description="身份编码：middle_school/college/teacher/other")
+    material_keys: List[str] = Field(default_factory=list, description="材料 MinIO key 列表")
+
+
+class PrepayRequest(BaseModel):
+    order_no: str = Field(..., description="本地订单号")
+    login_code: str = Field(default="", description="wx.login() 返回的 code")
+
+
+class ResubmitRequest(BaseModel):
+    id_type: str = Field(..., description="身份编码")
+    material_keys: List[str] = Field(default_factory=list, description="材料 MinIO key 列表")
+
+
+class NotSelfRequest(BaseModel):
+    reason: str = Field(default="", description="申诉原因")
+
+
+# ============================================================
+# 内部工具
+# ============================================================
+
+def _session_token_from(
+    header_token: Optional[str],
+    body_token: Optional[str] = None,
+) -> str:
+    """优先取请求头 X-Pth-Session，其次取 body 里的 session_token。"""
+    return (header_token or body_token or "").strip()
+
+
+def _require_session(redis_client, token: str) -> Dict[str, Any]:
+    """校验 session，失败抛 401。"""
+    if not token:
+        raise HTTPException(status_code=401, detail="请先完成身份认证")
+    sess = pth.read_session(redis_client, token)
+    if not sess:
+        raise HTTPException(status_code=401, detail="登录已过期，请重新认证")
+    return sess
+
+
+def _resolve_openid(login_code: str) -> str:
+    """用 wx.login code 换 openid。失败抛 400。"""
+    login_code = (login_code or "").strip()
+    if not login_code:
+        return ""
+    try:
+        info = WxUtils.get_openid_and_session_key(login_code)
+    except Exception as e:
+        logger.warning("[pth] 换 openid 异常: %s", e)
+        return ""
+    if not info:
+        return ""
+    return info.get("openid") or ""
+
+
+def _decode_wx_phone(phone_code: str) -> str:
+    """用 getPhoneNumber code 换手机号（归一化）。失败抛 400。"""
+    phone_code = (phone_code or "").strip()
+    if not phone_code:
+        raise HTTPException(status_code=400, detail="请完成微信手机号验证")
+
+    try:
+        wx_result = WxUtils.get_phone_number(phone_code)
+    except Exception as e:
+        logger.warning("[pth] 解手机号异常: %s", e)
+        raise HTTPException(status_code=400, detail="微信手机号获取失败，请重试")
+
+    if not wx_result or not wx_result.get("phone_info"):
+        raise HTTPException(status_code=400, detail="微信手机号获取失败，请重试")
+
+    info = wx_result["phone_info"]
+    raw = info.get("phoneNumber") or info.get("purePhoneNumber") or ""
+    phone = pth.normalize_phone(raw)
+    if not phone:
+        raise HTTPException(status_code=400, detail="微信未返回有效手机号")
+    return phone
+
+
+def _build_auth_payload(
+    db: Session,
+    redis_client,
+    phone: str,
+    openid: str,
+) -> Dict[str, Any]:
+    """按手机号匹配名单并建立 session。
+
+    匹配不到 → 返回 ``{"matched": False, ...}``（不建 session）。
+    """
+    batch = pth.get_active_batch(db)
+    if not batch:
+        return {
+            "matched": False,
+            "msg": "当前没有开放的普通话考试批次，请联系学校咨询",
+        }
+
+    person = pth.match_person(db, batch, phone)
+    if not person:
+        return {
+            "matched": False,
+            "msg": f"未查询到您的普通话考试报名记录，请联系学校确认（电话 {pth.SERVICE_PHONE}）",
+        }
+
+    payload = {
+        "phone": phone,
+        "openid": openid or "",
+        "person_id": person.id,
+        "o_pc": batch.id,
+        "name": person.name or "",
+        "id_card": person.id_card or "",
+        "org_name": person.org_name or "",
+        "matched_at": pth.datetime.now().isoformat(),
+    }
+    token = pth.create_session(redis_client, payload)
+
+    return {
+        "matched": True,
+        "session_token": token,
+        "expires_in": pth.SESSION_TTL_SECONDS,
+        "person": {
+            "name": person.name or "",
+            "phone_masked": pth.mask_phone(phone),
+            "id_card_masked": pth.mask_id_card(person.id_card),
+            "org_name": person.org_name or "",
+            "gender": person.gender or "",
+            "batch_id": batch.id,
+            "batch_no": batch.batch_no,
+            "batch_name": batch.batch_name or "",
+        },
+        "default_id_type": pth.resolve_default_id_type(db, person),
+    }
+
+
+# ============================================================
+# 1) 微信手机号快捷登录
+# ============================================================
+
+@router.post("/auth/quick")
+async def auth_quick(
+    payload: QuickAuthRequest,
+    db: Session = DatabaseDep,
+    redis_client=RedisDep,
+):
+    """微信手机号快捷认证。
+
+    认证通过后返回 session_token 与匹配到的人员信息。
+    未匹配到名单时 matched=false，且**不下发 session**。
+    """
+    phone = _decode_wx_phone(payload.phone_code)
+    openid = _resolve_openid(payload.login_code)
+
+    result = _build_auth_payload(db, redis_client, phone, openid)
+    if not result.get("matched"):
+        return _err(result.get("msg", "认证失败"), {"matched": False})
+
+    return _ok(result, "认证成功")
+
+
+# ============================================================
+# 2) 短信验证码
+# ============================================================
+
+@router.post("/auth/sms/send")
+async def auth_sms_send(
+    payload: SendSmsRequest,
+    db: Session = DatabaseDep,
+    redis_client=RedisDep,
+):
+    """发送短信验证码。
+
+    **手机号不在当前启用批次名单内 → 直接拒绝发送**
+    （既防短信轰炸，也避免被用来探测名单）。
+    """
+    phone = pth.normalize_phone(payload.phone)
+    if not phone:
+        return _err("请输入正确的手机号")
+
+    batch = pth.get_active_batch(db)
+    if not batch:
+        return _err("当前没有开放的普通话考试批次，请联系学校咨询")
+
+    person = pth.match_person(db, batch, phone)
+    if not person:
+        logger.info("[pth] 短信验证码请求：手机号不在名单内 phone=%s", pth.mask_phone(phone))
+        return _err(f"未查询到您的普通话考试报名记录，请联系学校确认（电话 {pth.SERVICE_PHONE}）")
+
+    ok, msg = pth.send_sms_code(redis_client, phone)
+    if not ok:
+        return _err(msg)
+
+    return _ok({
+        "masked_phone": pth.mask_phone(phone),
+        "expire_seconds": pth.SMS_CODE_TTL_SECONDS,
+    }, msg)
+
+
+@router.post("/auth/sms/verify")
+async def auth_sms_verify(
+    payload: VerifySmsRequest,
+    db: Session = DatabaseDep,
+    redis_client=RedisDep,
+):
+    """校验短信验证码并建立 session。"""
+    phone = pth.normalize_phone(payload.phone)
+    ok, msg = pth.verify_sms_code(redis_client, phone, payload.code)
+    if not ok:
+        return _err(msg)
+
+    openid = _resolve_openid(payload.login_code)
+    result = _build_auth_payload(db, redis_client, phone, openid)
+    if not result.get("matched"):
+        return _err(result.get("msg", "认证失败"), {"matched": False})
+
+    return _ok(result, "认证成功")
+
+
+# ============================================================
+# 3) 身份与收费标准
+# ============================================================
+
+@router.get("/identity_options")
+async def get_identity_options(db: Session = DatabaseDep):
+    """取身份与收费标准列表（前端不写死金额）。
+
+    需要认证时带上 X-Pth-Session，会把该人员的默认身份（Excel 预填）一并返回。
+    """
+    options = pth.get_fee_options(db)
+    return _ok({
+        "options": options,
+        "default_code": next(
+            (o["code"] for o in options if o["is_default"]),
+            pth.ID_TYPE_OTHER,
+        ),
+        "max_material_count": pth.MAX_MATERIAL_COUNT,
+    })
+
+
+# ============================================================
+# 4) 认证材料上传
+# ============================================================
+
+@router.post("/material/upload")
+async def upload_material(
+    x_pth_session: Optional[str] = Header(None, alias="X-Pth-Session"),
+    files: List[UploadFile] = File(...),
+    db: Session = DatabaseDep,
+    redis_client=RedisDep,
+):
+    """上传认证材料（可多张）。
+
+    返回的 ``key`` 是 **MinIO 纯 key**（如 ``pth/material/xxx.jpg``，不含桶名），
+    前端把它带到 ``order/create`` 或 ``order/resubmit``。
+    """
+    _require_session(redis_client, x_pth_session)
+
+    if not files:
+        return _err("请选择要上传的材料")
+    if len(files) > pth.MAX_MATERIAL_COUNT:
+        return _err(f"认证材料最多上传 {pth.MAX_MATERIAL_COUNT} 张")
+
+    results: List[Dict[str, Any]] = []
+    uploaded: List[str] = []
+
+    try:
+        for f in files:
+            if not f or not getattr(f, "filename", None):
+                continue
+
+            content = await f.read()
+            if not content:
+                continue
+            if len(content) > PTH_MATERIAL_MAX_BYTES:
+                return _err(f"「{f.filename}」超过 {PTH_MATERIAL_MAX_BYTES // (1024 * 1024)}MB")
+
+            ext = f.filename.rsplit(".", 1)[-1].lower() if "." in f.filename else "jpg"
+            if ext not in PTH_MATERIAL_EXTS:
+                return _err(f"不支持的材料格式：.{ext}")
+
+            key = put_pthy_material(content, f.filename, f.content_type)
+            uploaded.append(key)
+            results.append({
+                "key": key,
+                "file_name": f.filename,
+                "file_size": len(content),
+            })
+    except ValueError as e:
+        return _err(str(e))
+    except Exception as e:
+        logger.error("[pth] 材料上传失败: %s", e)
+        return _err("材料上传失败，请稍后重试")
+
+    if not results:
+        return _err("没有可上传的材料")
+
+    return _ok({"materials": results}, f"上传成功，共 {len(results)} 张")
+
+
+# ============================================================
+# 5) 创建 / 更新缴费单
+# ============================================================
+
+def _apply_order_payload(
+    db: Session,
+    order: PthPayinfo,
+    session: Dict[str, Any],
+    id_type: str,
+    material_keys: List[str],
+    batch: PthBatch,
+    person: PthPerson,
+) -> Dict[str, Any]:
+    """把「身份 + 材料」应用到缴费单上（新建或更新都走这里）。
+
+    返回 ``{"order":..., "fee":...}``。
+    """
+    fee = pth.get_fee_option(db, id_type)
+    if not fee:
+        raise ValueError("所选身份无效，请重新选择")
+
+    keys = [k for k in (material_keys or []) if k]
+
+    # 需要材料的身份必须上传
+    if fee.need_material and not keys:
+        raise ValueError(f"选择「{fee.label}」需要上传认证材料")
+
+    # 材料归档
+    submit_round = (order.o_submit_count or 1)
+    count = pth.archive_materials(
+        db,
+        pay_id=order.o_id,
+        batch_id=batch.id,
+        person_id=person.id,
+        material_keys=keys,
+        submit_round=submit_round,
+    )
+
+    order.o_id_type = fee.code
+    order.o_id_type_label = fee.label
+    order.o_money = fee.amount_fen
+    order.o_body = pth.build_order_body(person, fee.label, batch)
+    order.o_material_count = count
+    order.o_name = person.name or ""
+    order.o_id_card = person.id_card or ""
+    order.o_phone = session.get("phone") or ""
+    if session.get("openid"):
+        order.o_openid = session.get("openid")
+
+    db.flush()
+    return {"order": order, "fee": fee}
+
+
+@router.post("/order/create")
+async def create_order(
+    payload: CreateOrderRequest,
+    x_pth_session: Optional[str] = Header(None, alias="X-Pth-Session"),
+    db: Session = DatabaseDep,
+    redis_client=RedisDep,
+):
+    """创建（或更新）缴费单。
+
+    - 同批次同人员已有「有效单」→ 原地更新（换新 o_order_no，规避微信 OUT_TRADE_NO_USED）
+    - 没有有效单 → 新建
+    """
+    session = _require_session(redis_client, x_pth_session)
+
+    batch = pth.get_batch_by_id(db, session.get("o_pc"))
+    if not batch:
+        return _err("批次信息已失效，请重新认证")
+
+    person = db.query(PthPerson).filter_by(id=session.get("person_id")).first()
+    if not person:
+        return _err("人员信息已失效，请重新认证")
+
+    order = pth.get_active_order(db, batch.id, person.id)
+
+    try:
+        if order:
+            # 已有有效单：改身份/改材料 → 换新单号（旧的未支付单作废）
+            old_order_no = order.o_order_no
+            order.o_order_no = pth.generate_unique_order_no(db)
+            order.o_close = 0
+            order.o_status = 0
+            order.o_trade_no = None
+            order.o_paytime = None
+            order.o_audit_status = 0
+            order.o_audit_remark = None
+            order.o_audit_by = None
+            order.o_audit_at = None
+            db.flush()
+            logger.info("[pth] 更新缴费单 %s → %s", old_order_no, order.o_order_no)
+
+            applied = _apply_order_payload(
+                db, order, session, payload.id_type, payload.material_keys, batch, person)
+        else:
+            order = PthPayinfo(
+                o_order_no=pth.generate_unique_order_no(db),
+                o_pc=batch.id,
+                o_person_id=person.id,
+                o_status=0,
+                o_tk_status=0,
+                o_close=0,
+                o_delete=0,
+                o_paytype="weixin",
+                o_type=5,
+                o_money=0,
+                o_submit_count=1,
+                o_audit_status=0,
+                o_material_count=0,
+                o_addtime=pth.datetime.now(),
+            )
+            db.add(order)
+            db.flush()
+
+            applied = _apply_order_payload(
+                db, order, session, payload.id_type, payload.material_keys, batch, person)
+    except ValueError as e:
+        db.rollback()
+        return _err(str(e))
+    except Exception as e:
+        db.rollback()
+        logger.error("[pth] 创建缴费单失败: %s", e)
+        return _err(f"创建缴费单失败：{e}")
+
+    order = applied["order"]
+    fee = applied["fee"]
+
+    return _ok({
+        "order_no": order.o_order_no,
+        "amount_fen": order.o_money,
+        "amount_yuan": round(order.o_money / 100, 2),
+        "id_type": fee.code,
+        "id_type_label": fee.label,
+        "need_material": bool(fee.need_material),
+        "material_count": order.o_material_count,
+        "submit_count": order.o_submit_count,
+        "order": pth.serialize_order(order),
+    }, "缴费单已生成")
+
+
+# ============================================================
+# 6) 发起微信支付
+# ============================================================
+
+@router.post("/order/prepay")
+async def prepay_order(
+    payload: PrepayRequest,
+    x_pth_session: Optional[str] = Header(None, alias="X-Pth-Session"),
+    db: Session = DatabaseDep,
+    redis_client=RedisDep,
+):
+    """生成微信支付参数（pay_params），前端用它调起 wx.requestPayment。"""
+    session = _require_session(redis_client, x_pth_session)
+
+    order = pth.get_order_by_no(db, payload.order_no)
+    if not order:
+        return _err("缴费单不存在，请重新提交")
+
+    # 只能操作本人的单
+    if order.o_person_id != session.get("person_id") or order.o_pc != session.get("o_pc"):
+        return _err("无权操作该缴费单")
+
+    if order.o_status == 1:
+        return _err("您已缴费完成，无需重复缴费")
+
+    if order.o_money <= 0:
+        return _err("缴费金额异常，请重新提交")
+
+    openid = _resolve_openid(payload.login_code) or (order.o_openid or "")
+    if not openid:
+        return _err("获取 openid 失败，请重新进入页面")
+    order.o_openid = openid
+
+    wx_pay = WxPayUtil()
+    pay_result = wx_pay.create_pay_info(
+        openid=openid,
+        out_trade_no=order.o_order_no,
+        total_fee=order.o_money,
+        description=order.o_body or "普通话考试费",
+        business_type="pth_payinfo",
+    )
+
+    if not pay_result.get("success"):
+        msg = " ".join(filter(None, [
+            pay_result.get("req_des", ""),
+            pay_result.get("error_code", ""),
+            pay_result.get("error_desc", ""),
+        ])).strip()
+        return _err(f"创建支付订单失败：{msg or '请稍后重试'}")
+
+    db.flush()
+
+    return _ok({
+        "pay_params": pay_result["pay_params"],
+        "order_no": order.o_order_no,
+        "amount_fen": order.o_money,
+        "amount_yuan": round(order.o_money / 100, 2),
+    })
+
+
+# ============================================================
+# 7) 查询支付状态
+# ============================================================
+
+@router.get("/order/status")
+async def query_order_status(
+    order_no: str,
+    x_pth_session: Optional[str] = Header(None, alias="X-Pth-Session"),
+    db: Session = DatabaseDep,
+    redis_client=RedisDep,
+):
+    """主动查询微信支付状态（处理回调延迟的情况）。"""
+    _require_session(redis_client, x_pth_session)
+
+    order = pth.get_order_by_no(db, order_no)
+    if not order:
+        return _err("缴费单不存在")
+
+    if order.o_status == 0:
+        try:
+            wx_pay = WxPayUtil()
+            result = wx_pay.query_order(order.o_order_no)
+            if result.get("success"):
+                order.o_status = 1
+                order.o_trade_no = result.get("transaction_id") or order.o_trade_no
+                order.o_paytime = result.get("success_time") or order.o_paytime
+                db.flush()
+                logger.info("[pth] 主动同步支付成功 order_no=%s", order.o_order_no)
+        except Exception as e:
+            logger.warning("[pth] 查询支付状态失败: %s", e)
+
+    return _ok(pth.serialize_order(order))
+
+
+# ============================================================
+# 8) 我的报名信息
+# ============================================================
+
+@router.get("/my/order")
+async def get_my_order(
+    x_pth_session: Optional[str] = Header(None, alias="X-Pth-Session"),
+    db: Session = DatabaseDep,
+    redis_client=RedisDep,
+):
+    """查询当前认证用户的报名/缴费信息 + 历史材料。
+
+    - 有效单（未关闭未退款未删除）优先取最新一条
+    - 若有效单不存在但存在已退款的历史单，一并返回，供前端展示「已退款可重提」
+    """
+    session = _require_session(redis_client, x_pth_session)
+
+    batch_id = session.get("o_pc")
+    person_id = session.get("person_id")
+
+    active = pth.get_active_order(db, batch_id, person_id)
+
+    # 历史单（含已退款/已关闭），按时间倒序
+    history = (
+        db.query(PthPayinfo)
+        .filter(PthPayinfo.o_pc == batch_id, PthPayinfo.o_person_id == person_id)
+        .order_by(PthPayinfo.o_id.desc())
+        .limit(10)
+        .all()
+    )
+
+    order_info = pth.serialize_order(active)
+    materials = pth.serialize_materials(db, active.o_id) if active else []
+
+    return _ok({
+        "order": order_info,
+        "materials": materials,
+        "has_order": active is not None,
+        "history": [pth.serialize_order(o) for o in history],
+        "person": {
+            "name": session.get("name", ""),
+            "phone_masked": pth.mask_phone(session.get("phone")),
+            "org_name": session.get("org_name", ""),
+        },
+        "default_id_type": pth.resolve_default_id_type(
+            db,
+            db.query(PthPerson).filter_by(id=person_id).first(),
+        ),
+        "service_phone": pth.SERVICE_PHONE,
+    })
+
+
+# ============================================================
+# 9) 被驳回后重新提交
+# ============================================================
+
+@router.post("/order/resubmit")
+async def resubmit_order(
+    payload: ResubmitRequest,
+    x_pth_session: Optional[str] = Header(None, alias="X-Pth-Session"),
+    db: Session = DatabaseDep,
+    redis_client=RedisDep,
+):
+    """被驳回后重新提交。
+
+    规则：
+    - 必须存在被驳回的单（o_audit_status=2）
+    - 新建一条**新的**缴费单（新 o_order_no，因为旧单已被微信占用）
+    - 旧单保持 o_close=0，靠 o_tk_status>0 豁免唯一索引；管理端列表仍能看到历史
+    """
+    session = _require_session(redis_client, x_pth_session)
+
+    batch = pth.get_batch_by_id(db, session.get("o_pc"))
+    if not batch:
+        return _err("批次信息已失效，请重新认证")
+
+    person = db.query(PthPerson).filter_by(id=session.get("person_id")).first()
+    if not person:
+        return _err("人员信息已失效，请重新认证")
+
+    rejected = (
+        db.query(PthPayinfo)
+        .filter(
+            PthPayinfo.o_pc == batch.id,
+            PthPayinfo.o_person_id == person.id,
+            PthPayinfo.o_audit_status == 2,
+        )
+        .order_by(PthPayinfo.o_id.desc())
+        .first()
+    )
+    if not rejected:
+        return _err("当前没有需要重新提交的报名信息")
+
+    # 已有有效单（未退款）→ 直接更新它，不新建
+    active = pth.get_active_order(db, batch.id, person.id)
+    try:
+        if active:
+            old_no = active.o_order_no
+            active.o_order_no = pth.generate_unique_order_no(db)
+            active.o_status = 0
+            active.o_trade_no = None
+            active.o_paytime = None
+            active.o_audit_status = 0
+            active.o_audit_remark = None
+            active.o_submit_count = (active.o_submit_count or 1) + 1
+            db.flush()
+            logger.info("[pth] 重新提交（更新有效单）%s → %s", old_no, active.o_order_no)
+            applied = _apply_order_payload(
+                db, active, session, payload.id_type, payload.material_keys, batch, person)
+            order = applied["order"]
+        else:
+            # 旧单已退款 → 新建一条
+            order = PthPayinfo(
+                o_order_no=pth.generate_unique_order_no(db),
+                o_pc=batch.id,
+                o_person_id=person.id,
+                o_status=0,
+                o_tk_status=0,
+                o_close=0,
+                o_delete=0,
+                o_paytype="weixin",
+                o_type=5,
+                o_money=0,
+                o_submit_count=(rejected.o_submit_count or 1) + 1,
+                o_audit_status=0,
+                o_material_count=0,
+                o_addtime=pth.datetime.now(),
+            )
+            db.add(order)
+            db.flush()
+
+            applied = _apply_order_payload(
+                db, order, session, payload.id_type, payload.material_keys, batch, person)
+            order = applied["order"]
+            logger.info("[pth] 重新提交（新建单）order_no=%s", order.o_order_no)
+    except ValueError as e:
+        db.rollback()
+        return _err(str(e))
+    except Exception as e:
+        db.rollback()
+        logger.error("[pth] 重新提交失败: %s", e)
+        return _err(f"重新提交失败：{e}")
+
+    fee = applied["fee"]
+    return _ok({
+        "order_no": order.o_order_no,
+        "amount_fen": order.o_money,
+        "amount_yuan": round(order.o_money / 100, 2),
+        "id_type": fee.code,
+        "id_type_label": fee.label,
+        "need_material": bool(fee.need_material),
+        "material_count": order.o_material_count,
+        "submit_count": order.o_submit_count,
+        "order": pth.serialize_order(order),
+    }, "已重新提交，请完成缴费")
+
+
+# ============================================================
+# 10) 「不是本人」申诉
+# ============================================================
+
+@router.post("/report/not_self")
+async def report_not_self(
+    payload: NotSelfRequest,
+    x_pth_session: Optional[str] = Header(None, alias="X-Pth-Session"),
+    db: Session = DatabaseDep,
+    redis_client=RedisDep,
+):
+    """记录一条「不是本人」申诉，并返回学校联系电话。
+
+    前端拿到返回后调 wx.makePhoneCall 拨打该号码。
+    """
+    session = _require_session(redis_client, x_pth_session)
+
+    try:
+        db.add(PthReport(
+            o_pc=session.get("o_pc"),
+            phone=session.get("phone"),
+            name=session.get("name"),
+            reason=(payload.reason or "").strip()[:500],
+            handled=0,
+        ))
+        db.flush()
+        logger.info("[pth] 收到「不是本人」申诉 phone=%s", pth.mask_phone(session.get("phone")))
+    except Exception as e:
+        db.rollback()
+        logger.error("[pth] 记录申诉失败: %s", e)
+
+    return _ok({
+        "service_phone": pth.SERVICE_PHONE,
+        "service_name": "潘老师",
+    }, "已记录您的反馈，请联系学校核实")
+
+
+__all__ = ["router"]

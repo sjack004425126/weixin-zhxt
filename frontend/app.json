@@ -14,7 +14,8 @@
     "pages/courses/courses",
     "pages/user-agreement/user-agreement",
     "pages/privacy-policy/privacy-policy",
-    "pages/meter-recharge/meter-recharge"
+    "pages/meter-recharge/meter-recharge",
+    "pages/putonghua-pay/putonghua-pay"
   ],
   "subPackages": [
     {

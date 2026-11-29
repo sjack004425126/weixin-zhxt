@@ -23,7 +23,77 @@ except (AttributeError, OSError, ValueError):
     pass
 
 # 日志容错封装：日志目录/文件不可写时不让整个应用启动失败
-from utils.log_setup import ensure_log_dir, safe_file_handler
+from utils.log_setup import ensure_log_dir, get_log_dir, safe_file_handler
+
+# ========== web-autodebug 自动调试接法：后端双写 backend/logs/app.log + 控制台 ==========
+# Agent 读 app.log 代替用户 cmd 窗口（用户自己起的 cmd 窗口 Agent 看不到）。
+# 三要素（换项目时照抄）：
+#  1. 必须在模块顶层执行，不要只放在 if __name__ == "__main__" 里。
+#     uvicorn 以 main:app 导入时 __name__ 不是 __main__，放错位置文件 handler 根本挂不上。
+#  2. 根 logger 级别必须 <= handler 级别，否则根先拦掉 DEBUG，file 即使设了 DEBUG 也收不到。
+#  3. 防重复挂载：python main.py 会让本文件被导入两次（一次 __main__，一次 uvicorn 的
+#     main:app），不加守卫每条日志在 app.log 里写两遍。
+APP_LOG_FILENAME = 'app.log'
+APP_LOG_MAX_BYTES = 10 * 1024 * 1024  # 10MB 轮转，与 skill 文档一致
+APP_LOG_BACKUP_COUNT = 5
+
+
+def setup_logging(level: int = None) -> str | None:
+    """模块顶层调用：根 logger + app.log 文件 + 控制台三处级别统一，实时落盘.
+
+    logging.Handler.emit() 每次写完都会 flush()，请求进来即落盘，不用等进程退出。
+    返回 app.log 绝对路径；目录不可写时返回 None（退化成只打 stdout，绝不让应用启动失败）。
+    """
+    if level is None:
+        level = logging.DEBUG if os.getenv('FASTAPI_ENV', 'development') == 'development' else logging.INFO
+
+    root_logger = logging.getLogger()
+    # 根级别必须 <= handler 级别，否则 DEBUG 在根就被拦掉
+    if root_logger.level == logging.NOTSET or level < root_logger.level:
+        root_logger.setLevel(level)
+    else:
+        # 根已是更细级别（如 DEBUG）时保持，只确保不高于 handler
+        pass
+
+    log_dir = ensure_log_dir() or get_log_dir()
+    app_log_path = os.path.abspath(os.path.join(log_dir, APP_LOG_FILENAME))
+    from logging.handlers import RotatingFileHandler
+
+    # 防重复挂载：已挂同路径 RotatingFileHandler 只提级别后直接返回
+    for h in root_logger.handlers:
+        if isinstance(h, RotatingFileHandler) and os.path.abspath(
+            getattr(h, 'baseFilename', '')
+        ) == app_log_path:
+            h.setLevel(level)
+            root_logger.setLevel(min(root_logger.level or level, level))
+            return app_log_path
+
+    formatter = logging.Formatter('%(asctime)s - %(name)s - %(levelname)s - %(message)s')
+
+    if log_dir:
+        file_handler = safe_file_handler(
+            app_log_path,
+            max_bytes=APP_LOG_MAX_BYTES,
+            backup_count=APP_LOG_BACKUP_COUNT,
+        )
+        if file_handler:
+            file_handler.setLevel(level)
+            file_handler.setFormatter(formatter)
+            root_logger.addHandler(file_handler)
+
+    # 控制台 handler：没有才加，避免 python main.py 双导入时打两遍
+    if not any(isinstance(h, logging.StreamHandler) and not isinstance(h, RotatingFileHandler)
+               for h in root_logger.handlers):
+        console_handler = logging.StreamHandler()
+        console_handler.setLevel(level)
+        console_handler.setFormatter(formatter)
+        root_logger.addHandler(console_handler)
+
+    return app_log_path if log_dir else None
+
+
+# 模块顶层执行一次（uvicorn main:app 导入即生效）
+setup_logging()
 
 # 导入配置和管理器
 from init.config import get_config
@@ -86,6 +156,8 @@ from controllers.dianbiao import router as dianbiao_router
 # MinIO 私有桶 / 公开桶 代理（统一入口，挂根路径，不带 /api/v1 前缀）
 from controllers.photo_proxy import router as photo_proxy_router
 from controllers.student_bind_openid import router as bind_openid_router
+# 普通话考试在线缴费（小程序用户侧：手机号认证 / 选身份 / 传材料 / 微信支付）
+from controllers.putonghua import router as putonghua_router
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
@@ -152,17 +224,20 @@ async def lifespan(app: FastAPI):
 def create_app(config_name: str = 'development') -> FastAPI:
     """创建FastAPI应用"""
 
-    # 配置日志
-    logging.basicConfig(
-        level=logging.INFO,
-        format='%(asctime)s - %(name)s - %(levelname)s - %(message)s',
-        handlers=[
-            logging.StreamHandler(),
-        ]
-    )
-
+    # 日志已在模块顶层 setup_logging() 挂好（app.log + 控制台双写，防重复挂载）。
+    # 这里只按环境调整级别，不要再调 logging.basicConfig（会清空已有 handler）。
     # 获取配置
     config = get_config(config_name)
+    try:
+        target = logging.DEBUG if config.app.DEBUG else logging.INFO
+        root_logger = logging.getLogger()
+        root_logger.setLevel(min(root_logger.level or target, target))
+        for h in root_logger.handlers:
+            # 文件/控制台 handler 级别与根保持一致，保证 DEBUG 能落盘
+            if h.level > target:
+                h.setLevel(target)
+    except Exception as e:
+        logging.warning(f"⚠️ 日志级别调整跳过: {e}")
 
     # 创建FastAPI应用
     app = FastAPI(
@@ -318,6 +393,8 @@ def create_app(config_name: str = 'development') -> FastAPI:
     app.include_router(open_teacher_student_router)
     app.include_router(open_teacher_review_router)
     app.include_router(open_teacher_info_verify_router)
+    # 普通话考试在线缴费
+    app.include_router(putonghua_router)
     # 校园反馈
     app.include_router(feedback_router)
     # 问卷填写端
@@ -396,6 +473,24 @@ def create_app(config_name: str = 'development') -> FastAPI:
                 "timestamp": None
             }
 
+    # 连接池 + Redis 探活（web-autodebug 自检用：先 curl /health 再 curl /health/pool）
+    @app.get("/health/pool")
+    async def health_pool():
+        """连接池 + Redis 状态 - 无需登录，供 Agent 自检后端是否活着"""
+        try:
+            db_info = db_manager.get_connection_info()
+        except Exception as e:
+            db_info = {"status": "error", "error": str(e)}
+        try:
+            redis_info = redis_manager.get_connection_info()
+        except Exception as e:
+            redis_info = {"status": "error", "error": str(e)}
+        return {
+            "status": "healthy" if db_info.get("status") == "connected" else "unhealthy",
+            "database": db_info,
+            "redis": redis_info,
+        }
+
 
 
     @app.get("/health/detailed")
@@ -464,12 +559,12 @@ def main():
         # 生产模式
         if os.environ.get('HTTP_PLATFORM_PORT'):
             # IIS环境
-            print("🌐 Running under IIS with uvicorn...")
-            print(f"IIS Port: {os.environ.get('HTTP_PLATFORM_PORT')}")
+            logging.info("Running under IIS with uvicorn...")
+            logging.info("IIS Port: %s", os.environ.get('HTTP_PLATFORM_PORT'))
             return app
         else:
             # 其他生产环境
-            print("🏭 Starting in production mode with uvicorn...")
+            logging.info("Starting in production mode with uvicorn...")
             uvicorn.run(
                 app,
                 host=config.app.HOST,

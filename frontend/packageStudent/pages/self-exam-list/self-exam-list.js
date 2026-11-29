@@ -48,7 +48,7 @@ createPage({
       });
     } catch (err) {
       this.setData({ loading: false });
-      this.showError(err.message || err.msg || '获取自测科目失败');
+      this.showError(err);
     }
   },
 

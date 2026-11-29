@@ -113,15 +113,16 @@ def write_phone_cache(
             payload.update(extra)
         key = _build_key(appid, openid)
         ok = _redis().set(key, payload, ex=ttl_seconds)
-        print(f'[phone_cache] write {"OK" if ok else "FAIL"} key={key} subject={subject} '
-              f'role={role} pure_phone={pure_phone} ttl={ttl_seconds}s')
+        logger.debug(
+            "[phone_cache] write ok=%s key=%s subject=%s role=%s ttl=%ss phone=%s",
+            ok, key, subject, role, ttl_seconds, mask_phone(pure_phone),
+        )
         logger.info(
             "[phone_cache] write ok=%s key=%s subject=%s role=%s ttl=%ss",
             ok, key, subject, role, ttl_seconds,
         )
         return bool(ok)
     except Exception as e:
-        print(f'[phone_cache] write EXCEPTION: {e}')
         logger.warning("[phone_cache] write failed: %s", e)
         return False
 
@@ -136,10 +137,12 @@ def read_phone_cache(openid: str) -> Optional[Dict[str, Any]]:
         key = _build_key(appid, openid)
         data = _redis().get(key)
         if not data or not isinstance(data, dict):
-            print(f'[phone_cache] read MISS key={key}')
+            logger.debug("[phone_cache] read MISS key=%s", key)
             return None
-        print(f'[phone_cache] read HIT  key={key} subject={data.get("subject")} '
-              f'role={data.get("role")} pure_phone={data.get("pure_phone")}')
+        logger.debug(
+            "[phone_cache] read HIT key=%s subject=%s role=%s phone=%s",
+            key, data.get("subject"), data.get("role"), mask_phone(data.get("pure_phone") or ""),
+        )
         return data
     except Exception as e:
         logger.warning("[phone_cache] read failed: %s", e)

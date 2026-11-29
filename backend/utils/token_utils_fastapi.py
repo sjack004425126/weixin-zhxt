@@ -6,8 +6,11 @@ from functools import wraps
 from fastapi import Request, HTTPException, Depends
 import jwt
 import time
+import logging
 from models.models import Student, ZzXs
 from models.common_models import UserInfo
+
+logger = logging.getLogger(__name__)
 from sqlalchemy.orm import Session
 
 class TokenUtils:
@@ -30,7 +33,7 @@ class TokenUtils:
         """
         # 添加过期时间到payload
         payload['exp'] = int(time.time()) + TokenUtils.TOKEN_EXPIRE_SECONDS
-        print("payload:", payload)
+        logger.debug("generate_token payload keys: %s", list(payload.keys()))
         # 生成token
         token = jwt.encode(payload, TokenUtils.TOKEN_SECRET_SALT, algorithm=TokenUtils.TOKEN_ALGORITHM)
         return token
@@ -61,7 +64,7 @@ class TokenUtils:
         except jwt.InvalidTokenError:
             return False, None
         except Exception as e:
-            print(f"Token验证异常: {e}")
+            logger.warning("Token验证异常: %s", e)
             return False, None
 
     @staticmethod
@@ -182,5 +185,5 @@ class TokenUtils:
             result = redis_client.delete(redis_key)
             return result > 0
         except Exception as e:
-            print(f"删除token失败: {e}")
+            logger.warning("删除token失败: %s", e)
             return False

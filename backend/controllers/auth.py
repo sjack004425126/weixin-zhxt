@@ -13,10 +13,13 @@ from fastapi import APIRouter, HTTPException, Depends
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 from typing import Optional
+import logging
 
 from init.dependencies import DatabaseDep
 from common import phone_cache
 from utils.wx_utils import WxUtils
+
+logger = logging.getLogger(__name__)
 
 
 router = APIRouter(prefix="/auth", tags=["通用手机号认证"])
@@ -126,10 +129,11 @@ async def verify_phone(
     )
 
     if ok:
-        print(f'[auth.verify_phone] 缓存写入成功 openid={openid[:8]}*** subject={subject} '
-              f'role={role} pure_phone={pure_phone} ttl={phone_cache.PHONE_CACHE_TTL_SECONDS}s')
+        logger.debug('[auth.verify_phone] 缓存写入成功 openid=%s*** subject=%s role=%s phone=%s ttl=%ss',
+                      openid[:8], subject, role, phone_cache.mask_phone(pure_phone),
+                      phone_cache.PHONE_CACHE_TTL_SECONDS)
     else:
-        print(f'[auth.verify_phone] 缓存写入失败（不影响业务） openid={openid[:8]}***')
+        logger.warning('[auth.verify_phone] 缓存写入失败（不影响业务） openid=%s***', openid[:8])
 
     return {
         "success": True,
@@ -171,16 +175,16 @@ async def get_cached_verify(payload: GetCachedVerifyRequest):
 
     cache = phone_cache.read_phone_cache(openid)
     if not cache:
-        print(f'[auth.get_cached_verify] 未命中 openid={openid[:8]}*** subject={subject}')
+        logger.debug('[auth.get_cached_verify] 未命中 openid=%s*** subject=%s', openid[:8], subject)
         return {
             "success": True,
             "msg": "未命中缓存",
             "data": {"cached": False, "openid": openid},
         }
 
-    print(f'[auth.get_cached_verify] 命中 openid={openid[:8]}*** subject={subject} '
-          f'cache_subject={cache.get("subject")} role={cache.get("role")} '
-          f'pure_phone={cache.get("pure_phone")} verified_at={cache.get("verified_at")}')
+    logger.debug('[auth.get_cached_verify] 命中 openid=%s*** subject=%s cache_subject=%s role=%s phone=%s verified_at=%s',
+                 openid[:8], subject, cache.get("subject"), cache.get("role"),
+                 phone_cache.mask_phone(cache.get("pure_phone") or ""), cache.get("verified_at"))
 
     # 计算剩余 TTL（前端可显示倒计时）
     expires_in = phone_cache.PHONE_CACHE_TTL_SECONDS  # 简化：取配置上限；前端不需要精确到秒
@@ -317,15 +321,17 @@ async def issue_verify_token_by_cache(
         return {"success": False, "msg": "缓存已过期或不存在", "data": None}
 
     pure_phone = cache.get("pure_phone") or ""
-    print(f'[auth.issue_verify_token_by_cache] 进入 openid={openid[:8]}*** subject={subject} '
-          f'role={role} pure_phone={pure_phone} cache_subject={cache.get("subject")}')
+    logger.debug('[auth.issue_verify_token_by_cache] 进入 openid=%s*** subject=%s role=%s phone=%s cache_subject=%s',
+                 openid[:8], subject, role,
+                 phone_cache.mask_phone(pure_phone), cache.get("subject"))
 
     if subject == phone_cache.SUBJECT_VOCATIONAL_PAYMENT:
         verify_token, sfzh, xm, err = _issue_vocational_verify_token(db, pure_phone, role)
         if err:
-            print(f'[auth.issue_verify_token_by_cache] 反查报名失败: {err}')
+            logger.warning('[auth.issue_verify_token_by_cache] 反查报名失败: %s', err)
             return {"success": False, "msg": err, "data": None}
-        print(f'[auth.issue_verify_token_by_cache] 缓存换 token 成功 sfzh={sfzh} xm={xm}')
+        logger.debug('[auth.issue_verify_token_by_cache] 缓存换 token 成功 sfzh=%s xm=%s',
+                      phone_cache.mask_phone(sfzh), xm)
         return {
             "success": True,
             "msg": "OK",

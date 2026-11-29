@@ -71,7 +71,7 @@
   <!-- 列表 -->
   <view class="list-content">
     <van-loading wx:if="{{loading}}" size="24px" vertical>加载中...</van-loading>
-    <view wx:elif="{{!hasLoaded && !loading}}" class="empty-state"><van-empty description="请选择班级、筛选条件或输入关键字进行查询" /></view>
+    <view wx:elif="{{!hasLoaded && !loading}}" class="empty-state"><van-empty description="正在加载全部数据..." /></view>
     <view wx:elif="{{filteredList.length === 0 && !loading}}" class="empty-state"><van-empty description="暂无数据" /></view>
     <view wx:else class="student-wall">
       <view

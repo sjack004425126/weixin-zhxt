@@ -2,8 +2,11 @@ from functools import wraps
 from flask import request, jsonify, current_app
 import jwt
 import time
+import logging
 from models.models import Student,ZzXs
 from models.common_models import UserInfo
+
+logger = logging.getLogger(__name__)
 
 class TokenUtils:
     # Token配置
@@ -26,7 +29,7 @@ class TokenUtils:
         """
         # 添加过期时间到payload
         payload['exp'] = int(time.time()) + TokenUtils.TOKEN_EXPIRE_SECONDS
-        print("payload:", payload)
+        logger.debug("generate_token payload keys: %s", list(payload.keys()))
         # 生成token
         token = jwt.encode(
             payload, 

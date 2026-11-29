@@ -240,7 +240,7 @@ def get_all_scores(student_id, formatted_plan_courses, current_term, db: Session
                 continue
         
         course_ids_str = "','".join(course_ids)
-        print('course_ids_str:', course_ids_str)
+        logging.debug('course_ids_str: %s', course_ids_str)
         # 如果没有需要查询成绩的课程，后续的数据库查询将返回空结果，无需特殊处理
 
         # 1. 批量查询zcjb表的最高综合成绩

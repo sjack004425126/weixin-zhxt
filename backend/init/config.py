@@ -1,6 +1,9 @@
 import os
 from typing import Dict, Any
 from dataclasses import dataclass
+import logging
+
+logger = logging.getLogger(__name__)
 
 
 @dataclass
@@ -145,23 +148,16 @@ class ProductionConfig(Config):
         if (self.database.HOST == '172.16.100.101' and
             self.database.USER == 'zhxt' and
             self.database.DATABASE == 'OA'):
-            print("⚠️  警告: 正在使用默认数据库配置，生产环境建议设置环境变量:")
-            print("   export DB_HOST=your_database_host")
-            print("   export DB_USER=your_database_user")
-            print("   export DB_PASSWORD=your_database_password")
-            print("   export DB_DATABASE=your_database_name")
+            logger.warning("正在使用默认数据库配置，生产环境建议设置环境变量: DB_HOST/DB_USER/DB_PASSWORD/DB_DATABASE")
 
         # 检查是否使用了默认的JWT密钥
         if self.jwt.SECRET_KEY == 'salt.qdnkd.cn@qdndd':
-            print("⚠️  警告: 正在使用默认JWT密钥，生产环境建议设置:")
-            print("   export JWT_SECRET_KEY=your_secure_jwt_secret_key")
+            logger.warning("正在使用默认JWT密钥，生产环境建议设置 JWT_SECRET_KEY")
 
         # 检查是否使用了默认的微信配置
         if (self.wechat.APP_ID == 'wxe8f312724bfb12f0' and
             self.wechat.APP_SECRET == '0175cc4b75d631412dcc94bcf88e9f70'):
-            print("⚠️  警告: 正在使用默认微信配置，生产环境建议设置:")
-            print("   export WECHAT_APP_ID=your_wechat_app_id")
-            print("   export WECHAT_APP_SECRET=your_wechat_app_secret")
+            logger.warning("正在使用默认微信配置，生产环境建议设置 WECHAT_APP_ID/WECHAT_APP_SECRET")
 
 
 # 配置工厂

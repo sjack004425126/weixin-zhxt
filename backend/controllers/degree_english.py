@@ -7,9 +7,12 @@ from init.dependencies import get_redis, get_db,RedisDep, DatabaseDep, RedisMana
 from common.auth import verify_token_and_get_payload
 from datetime import datetime
 from sqlalchemy import false, text
+import logging
 import random
 from utils.wx_utils import WxUtils
 from utils.wx_pay import WxPayUtil
+
+logger = logging.getLogger(__name__)
 
 # 创建路由器
 router = APIRouter(prefix="/degree", tags=["学位英语"])
@@ -125,7 +128,7 @@ async def create_degree_english_order(current_user: dict = Depends(verify_token_
                 }
 
         # 新增：校验是否在学位英语报名名单内
-        print("序号",user_xs.xs_xh)
+        logger.debug("学位英语名单校验 xs_xh=%s", user_xs.xs_xh)
         reg = db.query(DegreeEnglishRegistration).filter_by(xh=user_xs.xs_xh).first()
         if not reg:
             return {

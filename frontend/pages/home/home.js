@@ -18,6 +18,7 @@ const FEATURE_CODES = {
   handleRegisterBtnTap:      'job',         // 就业推荐
   goToExameMini:            'exame',        // 在线考试小程序
   goToMeterRecharge:        'dianbiao',     // 电表充值（输入电表名 → 二维码）
+  goToPutonghuaPay:         'pth',          // 普通话考试在线缴费
 };
 
 createPage({
@@ -464,6 +465,11 @@ createPage({
   // 电表充值跳转（输入电表名 → 完全匹配 → 展示二维码）
   goToMeterRecharge() {
     this._checkSwitchAndNavigate('dianbiao', '/pages/meter-recharge/meter-recharge');
+  },
+
+  // 普通话考试在线缴费
+  goToPutonghuaPay() {
+    this._checkSwitchAndNavigate('pth', '/pages/putonghua-pay/putonghua-pay');
   },
   
 

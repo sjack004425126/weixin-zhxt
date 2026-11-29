@@ -28,8 +28,8 @@ const ENV_CONFIG = {
   development: 'http://127.0.0.1:3050',
   production: 'https://m.qdndd.com.cn'
 };
-// const getCurrentEnv = () => 'development';
-const getCurrentEnv = () => 'production';
+const getCurrentEnv = () => 'development';
+// const getCurrentEnv = () => 'production';
 const BASE_URL = ENV_CONFIG[getCurrentEnv()];
 auth.setRequestBaseUrl(BASE_URL);
 

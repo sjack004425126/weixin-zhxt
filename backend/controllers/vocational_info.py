@@ -423,7 +423,7 @@ async def create_pre_payment(order_no: str,openid: str = None,_: dict = Depends(
                 query_result = wx_pay.query_order(out_trade_no=order_no)
                 if query_result and query_result.get('code') == 0:
                     # 更新本地订单状态
-                    print("查询微信支付订单状态：",query_result)
+                    logger.debug("查询微信支付订单状态：%s", query_result)
 
             return {
                 'code': 1,
@@ -1106,10 +1106,6 @@ async def cancel_st_course(course_id: int, current_user: dict = Depends(verify_t
         error_details = traceback.format_exc()
         logger.error(f"退选接口异常: {str(e)}")
         logger.error(f"详细错误信息: {error_details}")
-
-        # 在服务器环境中打印错误（便于调试）
-        print(f"[ERROR] 退选接口异常: {str(e)}")
-        print(f"[ERROR] 详细错误: {error_details}")
 
         return {
             'success': False,

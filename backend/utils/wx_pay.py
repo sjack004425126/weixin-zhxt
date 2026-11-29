@@ -11,6 +11,8 @@ import requests
 import logging
 from init.config import get_config
 
+logger = logging.getLogger(__name__)
+
 class WxPayUtil:
     """
     微信支付工具类
@@ -166,7 +168,7 @@ class WxPayUtil:
             # print("错误类型:", type(e).__name__)
             # print("错误信息:", str(e))
             # print("私钥路径:", self.private_key_path)
-            print("私钥内容前100个字符:", private_key_data[:100] if 'private_key_data' in locals() else 'Not loaded')
+            logger.error("微信支付签名私钥内容异常（长度不足），请检查私钥配置")
             raise
 
     def _build_authorization_header(self, nonce_str, timestamp, signature):
@@ -312,7 +314,7 @@ class WxPayUtil:
             # 准备请求参数
             timestamp = str(int(time.time()))
             nonce_str = self._generate_nonce_str()
-            print("notify_url:",notify_url)
+            logger.debug("notify_url: %s", notify_url)
             body = {
                 "appid": self.app_id,
                 "mchid": self.mch_id,
@@ -372,7 +374,7 @@ class WxPayUtil:
                 429: '频率超限',
                 500: '系统错误'
             }
-            print("创建支付订单返回的结果：",wx_result)
+            logger.debug("创建支付订单返回 code=%s message=%s", wx_result.get('code'), wx_result.get('message'))
             # 处理响应
             if response.status_code == 200:
                 
@@ -421,6 +423,157 @@ class WxPayUtil:
                 'error_code': 'SYSTEM_ERROR',
                 'error_desc': '系统异常',
                 'msg': f'创建支付订单异常: {str(e)}',
+                'data': None
+            }
+
+    def query_refund(self, out_refund_no: str) -> dict:
+        """查询微信支付退款单
+
+        :param out_refund_no: 商户退款单号
+        :return: 退款单信息
+        """
+        try:
+            timestamp = str(int(time.time()))
+            nonce_str = self._generate_nonce_str()
+            url_path = f'/v3/refund/domestic/refunds/{out_refund_no}'
+            query_string = f'mchid={self.mch_id}'
+            url = f'https://api.mch.weixin.qq.com{url_path}?{query_string}'
+
+            message = f'GET\n{url_path}?{query_string}\n{timestamp}\n{nonce_str}\n'
+            signature = self._generate_signature(message)
+
+            headers = {
+                'Accept': 'application/json',
+                'Authorization': self._build_authorization_header(nonce_str, timestamp, signature)
+            }
+
+            response = requests.get(url, headers=headers)
+            wx_result = response.json()
+
+            if response.status_code == 200:
+                return {
+                    'success': True,
+                    'req_code': True,
+                    'req_des': '请求成功',
+                    'status': wx_result.get('status', ''),
+                    'status_desc': {
+                        'SUCCESS': '退款成功',
+                        'CLOSED': '退款关闭',
+                        'PROCESSING': '退款处理中',
+                        'ABNORMAL': '退款异常',
+                    }.get(wx_result.get('status', ''), '未知状态'),
+                    'refund_fee': wx_result.get('amount', {}).get('refund'),
+                    'data': wx_result
+                }
+            return {
+                'success': False,
+                'req_code': False,
+                'req_des': f'HTTP错误{response.status_code}',
+                'status': '',
+                'status_desc': wx_result.get('message', '查询退款单失败'),
+                'data': None
+            }
+        except Exception as e:
+            return {
+                'success': False,
+                'req_code': False,
+                'req_des': '系统异常',
+                'status': '',
+                'status_desc': f'查询退款异常: {str(e)}',
+                'data': None
+            }
+
+    def refund(self, out_trade_no: str, out_refund_no: str, total_fee: int,
+               refund_fee: int = None, reason: str = "普通话考试费退款") -> dict:
+        """发起微信支付退款（v3 domestic refunds）
+
+        :param out_trade_no: 原商户订单号
+        :param out_refund_no: 商户退款单号（自行生成）
+        :param total_fee: 原订单金额（分）
+        :param refund_fee: 本次退款金额（分），默认与 total_fee 相同（全额退）
+        :param reason: 退款原因
+        :return: {'success': bool, 'req_code': bool, 'req_des': str, 'status': str, 'data': dict}
+        """
+        try:
+            if not out_trade_no or not out_refund_no:
+                return {
+                    'success': False, 'req_code': False, 'req_des': '参数错误',
+                    'status': '', 'data': None
+                }
+
+            amount = int(total_fee or 0)
+            if amount <= 0:
+                return {
+                    'success': False, 'req_code': False, 'req_des': '退款金额非法',
+                    'status': '', 'data': None
+                }
+            refund_amount = int(refund_fee) if refund_fee else amount
+            if refund_amount <= 0 or refund_amount > amount:
+                return {
+                    'success': False, 'req_code': False, 'req_des': '退款金额非法',
+                    'status': '', 'data': None
+                }
+
+            timestamp = str(int(time.time()))
+            nonce_str = self._generate_nonce_str()
+
+            body = {
+                'out_trade_no': out_trade_no,
+                'out_refund_no': out_refund_no,
+                'reason': reason[:80],
+                'notify_url': f'{self.notify_url.rsplit("/wxpay/", 1)[0]}/wxpay/refund/notify',
+                'amount': {
+                    'refund': refund_amount,
+                    'total': amount,
+                    'currency': 'CNY'
+                }
+            }
+
+            url_path = '/v3/refund/domestic/refunds'
+            message = self._build_sign_message('POST', url_path, timestamp, nonce_str, body)
+            signature = self._generate_signature(message)
+
+            headers = {
+                'Content-Type': 'application/json',
+                'Accept': 'application/json',
+                'Authorization': self._build_authorization_header(nonce_str, timestamp, signature)
+            }
+
+            response = requests.post(
+                f'https://api.mch.weixin.qq.com{url_path}',
+                data=json.dumps(body),
+                headers=headers
+            )
+            wx_result = response.json()
+
+            if response.status_code == 200:
+                return {
+                    'success': True,
+                    'req_code': True,
+                    'req_des': '退款申请成功',
+                    'status': wx_result.get('status', 'PROCESSING'),
+                    'refund_no': wx_result.get('refund_id', ''),
+                    'data': wx_result
+                }
+
+            return {
+                'success': False,
+                'req_code': False,
+                'req_des': f'HTTP错误{response.status_code}',
+                'status': '',
+                'error_code': wx_result.get('code', ''),
+                'error_desc': wx_result.get('message', '退款失败'),
+                'data': None
+            }
+        except Exception as e:
+            logger.error("微信退款异常: %s", e)
+            return {
+                'success': False,
+                'req_code': False,
+                'req_des': '系统异常',
+                'status': '',
+                'error_code': 'SYSTEM_ERROR',
+                'error_desc': f'退款异常: {str(e)}',
                 'data': None
             }
 

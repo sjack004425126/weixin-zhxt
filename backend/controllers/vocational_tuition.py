@@ -24,6 +24,8 @@ import time
 from utils.wx_utils import WxUtils
 import requests
 
+logger = logging.getLogger(__name__)
+
 # 创建路由器
 router = APIRouter(prefix="/vocational_tuition", tags=["职业教育学费"])
 
@@ -463,7 +465,7 @@ async def get_old_student_tuition_info(current_user: dict = Depends(verify_token
             o_delete = 0,
             o_tk_status = 0
         ).all()
-        print(payment_record)
+        logger.debug('vocational_tuition payment_record count=%s xh=%s', len(payment_record), student.xh)
 
         for payment in payment_record:
             # 将 SQLAlchemy 对象转换为字典
@@ -1165,7 +1167,7 @@ async def verify_phone_for_payment(
     student_xs = matched[0]
     # 签发 token，token 内绑定身份证号（仅用于后端接口定位学生，不再要求前端传入）
     verify_token = _issue_verify_token(student_xs.sfzh, role)
-    print(f'[verify_phone_for_payment] 业务 token 签发完成 sfzh={student_xs.sfzh} role={role}')
+    logger.debug('[verify_phone_for_payment] 业务 token 签发完成 role=%s', role)
 
     # 同时写一份到 zzbm 编辑模式使用的 redis key，
     # 让 wxbm 弹窗（手机号快捷认证）拿到的 token 可以直接调 get_enrollment_detail_by_sfzh
@@ -1176,14 +1178,14 @@ async def verify_phone_for_payment(
             verify_token,
         )
     except Exception as cross_err:
-        print(f'[verify_phone_for_payment] 同步 token 到 zzbm redis 失败: {cross_err}')
+        logger.warning('[verify_phone_for_payment] 同步 token 到 zzbm redis 失败: %s', cross_err)
 
     # 7 天手机号缓存写入（前端可选择传 login_code，缓存命中后下次可走 /auth/get_cached_verify）
     cache_written = False
     try:
         from common import phone_cache as _phone_cache
         if payload.login_code:
-            print(f'[verify_phone_for_payment] 收到 login_code，开始换 openid 并写 7 天缓存')
+            logger.debug('[verify_phone_for_payment] 收到 login_code，开始换 openid 并写 7 天缓存')
             openid = _phone_cache.resolve_openid_by_login_code(payload.login_code)
             if openid:
                 cache_written = _phone_cache.write_phone_cache(
@@ -1197,15 +1199,14 @@ async def verify_phone_for_payment(
                         'xm': student_xs.xm,
                     },
                 )
-                print(f'[verify_phone_for_payment] phone_cache 写入结果={cache_written} '
-                      f'openid={openid[:8]}*** subject={_phone_cache.SUBJECT_VOCATIONAL_PAYMENT} '
-                      f'pure_phone={wx_norm} role={role}')
+                logger.debug('[verify_phone_for_payment] phone_cache 写入结果=%s openid=%s*** subject=%s role=%s',
+                               cache_written, openid[:8], _phone_cache.SUBJECT_VOCATIONAL_PAYMENT, role)
             else:
-                print(f'[verify_phone_for_payment] login_code 换 openid 失败，跳过缓存写入')
+                logger.debug('[verify_phone_for_payment] login_code 换 openid 失败，跳过缓存写入')
         else:
-            print(f'[verify_phone_for_payment] 未传 login_code，跳过 7 天缓存写入（兼容老前端）')
+            logger.debug('[verify_phone_for_payment] 未传 login_code，跳过 7 天缓存写入（兼容老前端）')
     except Exception as _e:
-        print(f'[verify_phone_for_payment] 写 phone_cache 失败: {_e}')
+        logger.warning('[verify_phone_for_payment] 写 phone_cache 失败: %s', _e)
 
     return {
         'success': True,

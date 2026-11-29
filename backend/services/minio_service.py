@@ -785,6 +785,64 @@ def put_feedback_poster(video_path: str, content: bytes, content_type: str = "im
 # ============================================================
 # 公开图（保留兼容：实际也走私有桶）
 # ============================================================
+# ============================================================
+# 普通话缴费认证材料（pth/material/）
+# ------------------------------------------------------------
+# 桶根目录下新建文件夹 pth/material/ 存放认证材料。
+# 与其它 put_* 不同：这里**只返回 MinIO 纯 key**（如 "pth/material/<uuid>.jpg"），
+# 不带桶名前缀 —— 业务约定「数据库只存 minio 的键，不存桶名」。
+# 展示时用 resolve_url(key) 生成 SigV4 预签名 URL（split_bucket_key 支持纯 key 入参）。
+# ============================================================
+PTH_MATERIAL_DIR = "pth/material"
+
+# 允许的认证材料图片扩展名
+PTH_MATERIAL_EXTS = ("jpg", "jpeg", "png", "webp", "gif", "bmp")
+
+# 单文件大小上限（10MB）
+PTH_MATERIAL_MAX_BYTES = 10 * 1024 * 1024
+
+
+def put_pthy_material(
+    content: bytes,
+    filename: str = "",
+    content_type: str | None = None,
+) -> str:
+    """上传普通话认证材料到私有桶，返回 **MinIO 纯 key**。
+
+    返回值形如 ``pth/material/<uuid>.jpg``（**不含桶名**）。
+    业务侧直接把这个 key 存进 pth_material.object_key；
+    需要给前端看图时调 ``resolve_url(key)`` 拿预签名 URL。
+
+    参数
+    ----
+    content     : 文件字节
+    filename    : 原始文件名（用于取扩展名），可为空
+    content_type: MIME，默认按扩展名推断
+
+    异常
+    ----
+    ValueError : 内容为空、扩展名不在白名单、或超过大小上限
+    """
+    if not content:
+        raise ValueError("认证材料内容为空")
+    if len(content) > PTH_MATERIAL_MAX_BYTES:
+        raise ValueError(f"认证材料不能超过 {PTH_MATERIAL_MAX_BYTES // (1024 * 1024)}MB")
+
+    ext = _ext_of(filename, "jpg")
+    if ext not in PTH_MATERIAL_EXTS:
+        raise ValueError(f"不支持的材料格式：.{ext}（仅支持 {'/'.join(PTH_MATERIAL_EXTS)}）")
+
+    obj = f"{PTH_MATERIAL_DIR}/{_new_name(ext)}"
+    ctype = content_type or f"image/{'jpeg' if ext == 'jpg' else ext}"
+    # ★ object_name 不能含桶名；MinIO SDK 第一参数已是桶名，object_name 必须是纯 key。
+    gateway.client.put_object(
+        BUCKET_PRIVATE, obj, BytesIO(content), len(content), ctype,
+    )
+    logger.info("普通话认证材料上传: %s size=%d", obj, len(content))
+    # 只返回纯 key（不含桶名）
+    return obj
+
+
 def put_public_image(
     content: bytes,
     filename: str,
@@ -1060,6 +1118,11 @@ __all__ = [
     "put_feedback_image",
     "put_feedback_poster",
     "put_public_image",  # 保留兼容，但走私有桶
+    # 普通话认证材料（只返回纯 key，不含桶名）
+    "PTH_MATERIAL_DIR",
+    "PTH_MATERIAL_EXTS",
+    "PTH_MATERIAL_MAX_BYTES",
+    "put_pthy_material",
     # 上传 / 删除 / 下载
     "delete_object",
     "delete_by_path",

@@ -44,7 +44,7 @@
 
   <view class="list-content">
     <van-loading wx:if="{{loading}}" size="24px" vertical>加载中...</van-loading>
-    <view wx:elif="{{!hasLoaded && !loading}}" class="empty-state"><van-empty description="请选择班级、状态或输入关键字进行筛选" /></view>
+    <view wx:elif="{{!hasLoaded && !loading}}" class="empty-state"><van-empty description="正在加载全部数据..." /></view>
     <view wx:elif="{{studentList.length === 0 && !loading}}" class="empty-state"><van-empty description="暂无数据" /></view>
     <view wx:else class="student-wall">
       <view class="student-card status-s{{item.status === null ? 'none' : item.status}} {{selectedMap[item.id] ? 'selected' : ''}}" wx:for="{{studentList}}" wx:key="id" bindtap="toggleSelect" data-id="{{item.id}}">

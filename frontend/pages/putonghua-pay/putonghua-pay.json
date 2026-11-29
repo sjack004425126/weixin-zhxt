@@ -1,0 +1,11 @@
+{
+  "navigationBarTitleText": "普通话考试缴费",
+  "backgroundColor": "#EEF2F7",
+  "navigationBarBackgroundColor": "#2563EB",
+  "navigationBarTextStyle": "white",
+  "disableScroll": false,
+  "usingComponents": {
+    "van-loading": "@vant/weapp/loading/index",
+    "van-icon": "/components/vant-icon/index"
+  }
+}

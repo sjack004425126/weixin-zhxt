@@ -372,6 +372,23 @@
         </view>
       </view>
 
+      <!-- 普通话考试缴费 -->
+      <view class="feature-card feature-meter" bindtap="goToPutonghuaPay">
+        <view class="feature-header">
+          <view class="feature-icon feature-icon-van">
+            <van-icon name="edit" size="48rpx" color="#2563EB" />
+          </view>
+          <view class="feature-badge hot">新</view>
+        </view>
+        <view class="feature-content">
+          <view class="feature-title">普通话缴费</view>
+          <view class="feature-desc">在线报名 · 认证缴费</view>
+        </view>
+        <view class="feature-arrow">
+          <van-icon name="arrow" size="24rpx" />
+        </view>
+      </view>
+
     </view>
   </view>
 

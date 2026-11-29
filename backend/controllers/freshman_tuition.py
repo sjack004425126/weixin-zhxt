@@ -580,7 +580,8 @@ async def update_major_fees(request: UpdateMajorFeesRequest, db: Session = Datab
 @router.post('/freshman_prePay')
 async def create_payment(payment_request: PaymentRequest,db: Session = DatabaseDep):
     try:
-        print('payment_request',payment_request)
+        logging.debug('create freshman_prePay name=%s major_id=%s area=%s', payment_request.name,
+                      payment_request.major_id, payment_request.area)
         # 验证必要参数
         if not payment_request.name:
             return {

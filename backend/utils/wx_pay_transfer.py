@@ -11,6 +11,9 @@ import base64
 from cryptography.hazmat.primitives import serialization, hashes
 from cryptography.hazmat.primitives.asymmetric import padding
 from cryptography.x509 import load_pem_x509_certificate
+import logging
+
+logger = logging.getLogger(__name__)
 
 
 # 微信支付转账工具类，封装微信支付V3 API的转账相关功能
@@ -93,10 +96,10 @@ class WxPayTransfer:
             )
             return base64.b64encode(cipherdata).decode('utf-8')
         except ValueError as e:
-            print("ValueError:", e)
+            logger.warning("微信支付证书加密 ValueError: %s", e)
             raise ValueError("无效的证书") from e
         except Exception as e:
-            print("Exception:", type(e), e)
+            logger.warning("微信支付证书加密异常: %s %s", type(e).__name__, e)
             raise Exception(f"加密异常: {type(e).__name__}: {e}") from e
 
     

@@ -20,24 +20,24 @@ def debug_print_query_results(results: List[Any], title: str = "查询结果", s
         student_id: 学生ID（可选）
     """
     
-    print(f'\n{"="*60}')
-    print(f'   {title}')
-    print(f'{"="*60}')
+    logger.debug(f'\n{"="*60}')
+    logger.debug(f'   {title}')
+    logger.debug(f'{"="*60}')
     
     if student_id:
-        print(f'学号: {student_id}')
+        logger.debug(f'学号: {student_id}')
     
-    print(f'查询时间: {datetime.now().strftime("%Y-%m-%d %H:%M:%S")}')
-    print(f'结果数量: {len(results)}')
-    print(f'{"-"*60}')
+    logger.debug(f'查询时间: {datetime.now().strftime("%Y-%m-%d %H:%M:%S")}')
+    logger.debug(f'结果数量: {len(results)}')
+    logger.debug(f'{"-"*60}')
     
     if not results:
-        print('❌ 未找到任何记录')
-        print(f'{"="*60}\n')
+        logger.debug('❌ 未找到任何记录')
+        logger.debug(f'{"="*60}\n')
         return
     
     for i, result in enumerate(results, 1):
-        print(f'\n📋 记录 {i}:')
+        logger.debug(f'\n📋 记录 {i}:')
         
         try:
             # 尝试不同的方式转换结果为字典
@@ -61,8 +61,8 @@ def debug_print_query_results(results: List[Any], title: str = "查询结果", s
                 result_dict = result
             else:
                 # 其他类型，直接转换为字符串
-                print(f'  ⚠️  无法解析的数据类型: {type(result)}')
-                print(f'  原始数据: {result}')
+                logger.debug(f'  ⚠️  无法解析的数据类型: {type(result)}')
+                logger.debug(f'  原始数据: {result}')
                 continue
             
             # 打印字典内容
@@ -81,14 +81,14 @@ def debug_print_query_results(results: List[Any], title: str = "查询结果", s
                     else:
                         formatted_value = str(value)
                     
-                    print(f'  {key:20}: {formatted_value}')
+                    logger.debug(f'  {key:20}: {formatted_value}')
             
         except Exception as e:
-            print(f'  ❌ 解析记录时出错: {e}')
-            print(f'  原始数据: {result}')
-            print(f'  数据类型: {type(result)}')
+            logger.debug(f'  ❌ 解析记录时出错: {e}')
+            logger.debug(f'  原始数据: {result}')
+            logger.debug(f'  数据类型: {type(result)}')
     
-    print(f'\n{"="*60}\n')
+    logger.debug(f'\n{"="*60}\n')
 
 def debug_print_dict(data: Dict[str, Any], title: str = "字典数据"):
     """
@@ -99,13 +99,13 @@ def debug_print_dict(data: Dict[str, Any], title: str = "字典数据"):
         title: 打印标题
     """
     
-    print(f'\n{"="*50}')
-    print(f'   {title}')
-    print(f'{"="*50}')
+    logger.debug(f'\n{"="*50}')
+    logger.debug(f'   {title}')
+    logger.debug(f'{"="*50}')
     
     if not data:
-        print('❌ 字典为空')
-        print(f'{"="*50}\n')
+        logger.debug('❌ 字典为空')
+        logger.debug(f'{"="*50}\n')
         return
     
     for key, value in data.items():
@@ -118,9 +118,9 @@ def debug_print_dict(data: Dict[str, Any], title: str = "字典数据"):
         else:
             formatted_value = str(value)
         
-        print(f'{key:20}: {formatted_value}')
+        logger.debug(f'{key:20}: {formatted_value}')
     
-    print(f'{"="*50}\n')
+    logger.debug(f'{"="*50}\n')
 
 def debug_print_sql_execution(sql: str, params: Dict[str, Any] = None, title: str = "SQL执行"):
     """
@@ -132,19 +132,19 @@ def debug_print_sql_execution(sql: str, params: Dict[str, Any] = None, title: st
         title: 打印标题
     """
     
-    print(f'\n{"="*50}')
-    print(f'   {title}')
-    print(f'{"="*50}')
-    print(f'执行时间: {datetime.now().strftime("%Y-%m-%d %H:%M:%S")}')
-    print(f'SQL语句:')
-    print(f'{sql}')
+    logger.debug(f'\n{"="*50}')
+    logger.debug(f'   {title}')
+    logger.debug(f'{"="*50}')
+    logger.debug(f'执行时间: {datetime.now().strftime("%Y-%m-%d %H:%M:%S")}')
+    logger.debug(f'SQL语句:')
+    logger.debug(f'{sql}')
     
     if params:
-        print(f'参数:')
+        logger.debug(f'参数:')
         for key, value in params.items():
-            print(f'  {key}: {value}')
+            logger.debug(f'  {key}: {value}')
     
-    print(f'{"="*50}\n')
+    logger.debug(f'{"="*50}\n')
 
 def debug_log_to_file(message: str, filename: str = "debug.log"):
     """
@@ -181,10 +181,10 @@ def debug_print(data: Any, title: str = "调试信息"):
         debug_print_dict(data, title)
     else:
         # 其他数据
-        print(f'\n=== {title} ===')
-        print(f'数据类型: {type(data)}')
-        print(f'数据内容: {data}')
-        print(f'=== {title} 结束 ===\n')
+        logger.debug(f'\n=== {title} ===')
+        logger.debug(f'数据类型: {type(data)}')
+        logger.debug(f'数据内容: {data}')
+        logger.debug(f'=== {title} 结束 ===\n')
 
 # 装饰器：自动打印函数执行信息
 def debug_function(func):
@@ -192,15 +192,15 @@ def debug_function(func):
     装饰器：自动打印函数执行信息
     """
     def wrapper(*args, **kwargs):
-        print(f'\n🔧 执行函数: {func.__name__}')
-        print(f'参数: args={args}, kwargs={kwargs}')
+        logger.debug(f'\n🔧 执行函数: {func.__name__}')
+        logger.debug(f'参数: args={args}, kwargs={kwargs}')
         
         try:
             result = func(*args, **kwargs)
-            print(f'✅ 函数执行成功')
+            logger.debug(f'✅ 函数执行成功')
             return result
         except Exception as e:
-            print(f'❌ 函数执行失败: {e}')
+            logger.debug(f'❌ 函数执行失败: {e}')
             raise
     
     return wrapper

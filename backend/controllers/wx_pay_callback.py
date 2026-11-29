@@ -24,6 +24,7 @@ import logging
 from init.dependencies import DatabaseDep
 from init.config import get_config
 from models.models import WxPayinfo, wxxs_payinfo, wxxs_xf_payinfo, WxXwyyPayinfo, WxxsSfTkpayinfo, bk_bkb
+from models.putonghua_models import PthPayinfo
 
 # 创建路由器
 router = APIRouter(prefix="/wxpay/callback", tags=["微信支付回调"])
@@ -35,6 +36,9 @@ TABLE_MODEL_MAP = {
     'wxxs_xf_payinfo': wxxs_xf_payinfo,
     'wx_xwyy_payinfo': WxXwyyPayinfo,
     'wxxs_sf_tkpayinfo': WxxsSfTkpayinfo,
+    # 普通话缴费：字段名与 wxxs_payinfo 完全一致（o_order_no/o_status/o_trade_no/o_paytime），
+    # 走通用分支即可，无需特判
+    'pth_payinfo': PthPayinfo,
 }
 
 

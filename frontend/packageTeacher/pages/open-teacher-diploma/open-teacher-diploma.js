@@ -24,7 +24,8 @@ createPage({
       const classList = res || [];
       const classOptions = [{ text: '全部', value: '' }, ...classList.map(c => ({ text: c.name, value: c.id }))];
       this.setData({ classOptions, selectedClassId: '' });
-      // 默认不加载初始数据，等待用户筛选
+      // 默认加载全部数据（无筛选条件），触底自动分页加载下一页
+      this.loadStudents(true);
     } catch (error) { this.setData({ loading: false }); this.showError('获取班级列表失败'); }
   },
 

@@ -24,8 +24,8 @@ createPage({
       { label: '4次', value: 4 },
       { label: '5次及以上', value: 5 },
     ],
-    // 学籍状态筛选，默认在籍
-    xjztFilter: '1',
+    // 学籍状态筛选，默认全部（展示所有数据）
+    xjztFilter: '',
     xjztOptions: [],
     xjztMap: XJZT_MAP,
     searchKeyword: '',
@@ -55,7 +55,8 @@ createPage({
       const classList = await tokenGet('/open_teacher/classes') || [];
       const classOptions = [{ text: '全部班级', value: '' }, ...classList.map(c => ({ text: c.name, value: c.id }))];
       this.setData({ classOptions, selectedClassId: '' });
-      // 默认不加载初始数据，等待用户筛选
+      // 默认加载全部数据（无筛选条件），触底自动分页加载下一页
+      this.loadStudents(true);
     } catch (e) {
       this.setData({ loading: false });
       this.showError('获取班级列表失败');

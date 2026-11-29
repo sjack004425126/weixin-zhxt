@@ -141,7 +141,7 @@ async def get_scores(current_user: dict = Depends(verify_token_and_get_payload),
         json: 成绩信息列表
     """
     try:
-        print(current_user.get('xs_xh'))
+        logger.debug('get_scores xs_xh=%s', current_user.get('xs_xh'))
         # 1. 从bk_sxbkb表获取学生的考试科目
         subjects = db.query(BkGkbkb).filter_by(xh=current_user.get('xs_xh')).all()
 
@@ -380,7 +380,7 @@ async def get_student_tuition(current_user: dict = Depends(verify_token_and_get_
 
         # 计算剩余应缴费用------------这里需要考虑减免
         remaining_pay = (total_tuition + total_books) - (actual_payment['paid_tuition'] + actual_payment['paid_books'])-actual_payment['reduction']
-        print('第一次的remaining_pay:',remaining_pay)
+        logger.debug('第一次的remaining_pay: %s', remaining_pay)
         # 计算退费记录
         sys_info = db.query(lw_sys).filter_by(id=1).first()
         wxxs_sf = db.query(WxxsSfTkpayinfo).filter_by(o_xh=student.xs_xh).first()
@@ -2704,7 +2704,7 @@ def calculate_semester(student_batch, current_batch):
         return max(1, min(total_terms,16))
 
     except Exception as e:
-        print(f"计算学期失败: {str(e)}")
+        logger.warning("计算学期失败: %s", str(e))
         return 1
 
 
@@ -2897,7 +2897,7 @@ async def courses_preBkPay(bk_pay_info: BkPayInfo,current_user: dict = Depends(v
             course_names = []
             for course in courses:
                 # 检查该课程的补考记录是否已经存在
-                print(course.get('course_id'))
+                logger.debug('补考报名 course_id=%s', course.get('course_id'))
                 bk_bkb_info = db.query(bk_bkb).filter_by(xsxh=user_xs.xs_xh,kcid=course.get('course_id'),pc=current_user.get('sys_pc'),ispay=0).first()
                 if bk_bkb_info:
                     bk_bkb_info.pay_id=new_pay_info.o_id
@@ -3529,8 +3529,7 @@ async def get_bk_payment_info(
             }
 
 
-        print(student.xs_xh)
-        print(sys_info.sys_pc)
+        logger.debug('待支付补考记录查询 xs_xh=%s sys_pc=%s', student.xs_xh, sys_info.sys_pc)
         # 查询学生的报考记录 - 筛选已报考且待支付的课程
         bk_records = db.query(bk_bkb).filter(
             bk_bkb.xsxh == student.xs_xh,
