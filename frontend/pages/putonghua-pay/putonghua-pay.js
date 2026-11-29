@@ -47,6 +47,7 @@ createPage({
 
     // ---- 人员 / 缴费单 ----
     person: null,
+    personInitial: '',       // 姓名首字（头像占位）
     order: null,
     orderStatus: '',
     history: [],
@@ -191,6 +192,7 @@ createPage({
     }
     this.setData({
       person: data.person || null,
+      personInitial: this._initialOf(data.person),
       selectedIdType: data.default_id_type || '',
       view: V_FORM
     });
@@ -306,6 +308,7 @@ createPage({
         order,
         history: (data && data.history) || [],
         person: (data && data.person) || this.data.person,
+        personInitial: this._initialOf((data && data.person) || this.data.person),
         servicePhone: (data && data.service_phone) || this.data.servicePhone,
         orderStatus: this._deriveStatus(order)
       });
@@ -337,6 +340,13 @@ createPage({
     if (order.audit_status === 2) return ST.REJECTED;
     if (order.pay_status === 1) return ST.AUDITING;
     return ST.UNPAID;
+  },
+
+  /** 姓名首字，用作头像占位（WXML 表达式不支持 slice 调用） */
+  _initialOf(person) {
+    const name = person && person.name;
+    if (!name) return '学';
+    return String(name).charAt(0) || '学';
   },
 
   /** 生成缴费单（未支付 / 改身份改材料） */

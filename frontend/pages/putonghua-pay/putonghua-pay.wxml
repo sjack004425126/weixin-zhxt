@@ -7,81 +7,140 @@
   <!-- 1. 认证页 -->
   <!-- ============================================================ -->
   <block wx:if="{{view === 'auth'}}">
-    <view class="header">
-      <view class="header-title">普通话考试缴费</view>
-      <view class="header-sub">黔东南开放大学 · 在线报名与缴费</view>
+    <!-- 品牌区 -->
+    <view class="hero">
+      <view class="hero-badge">普通话水平测试</view>
+      <view class="hero-title">普通话考试缴费</view>
+      <view class="hero-sub">黔东南开放大学 · 在线报名与缴费</view>
+    </view>
+
+    <!-- 报名须知 -->
+    <view class="hero-notice">
+      <view class="notice-head">
+        <van-icon name="todo-list-o" size="32rpx" color="#2563EB" />
+        <text class="notice-title">报名须知</text>
+      </view>
+      <view class="notice-item">
+        <view class="notice-dot"></view>
+        <text>仅限已列入本次报名名单的人员缴费，名单由学校统一导入</text>
+      </view>
+      <view class="notice-item">
+        <view class="notice-dot"></view>
+        <text>不同身份收费标准不同，请在下一步确认本人身份</text>
+      </view>
+      <view class="notice-item">
+        <view class="notice-dot"></view>
+        <text>审核通过后按学校通知参加考试，如被驳回可修改后重新提交</text>
+      </view>
     </view>
 
     <view class="card">
-      <!-- 方式切换 -->
-      <view class="tabs">
+      <!-- 方式切换（胶囊分段） -->
+      <view class="seg">
         <view
-          class="tab {{authMode === 'quick' ? 'tab--active' : ''}}"
+          class="seg-item {{authMode === 'quick' ? 'seg-item--active' : ''}}"
           bindtap="onSwitchAuthMode"
           data-mode="quick"
-        >微信手机号</view>
+        >
+          <van-icon name="wechat-pay" size="30rpx" color="{{authMode === 'quick' ? '#2563EB' : '#334155'}}" />
+          <text>微信手机号</text>
+        </view>
         <view
-          class="tab {{authMode === 'sms' ? 'tab--active' : ''}}"
+          class="seg-item {{authMode === 'sms' ? 'seg-item--active' : ''}}"
           bindtap="onSwitchAuthMode"
           data-mode="sms"
-        >短信验证码</view>
+        >
+          <van-icon name="phone-o" size="30rpx" color="{{authMode === 'sms' ? '#2563EB' : '#334155'}}" />
+          <text>短信验证码</text>
+        </view>
       </view>
 
-      <!-- 微信快捷登录 -->
+      <!-- ① 微信快捷登录 -->
       <block wx:if="{{authMode === 'quick'}}">
-        <view class="tip-box">
-          <text class="vi" style="font-family:vant-icon,sans-serif;font-size:28rpx;color:#2563EB;"></text>
-          <text class="tip-text">点击下方按钮，通过微信授权手机号自动核验报名信息</text>
+        <view class="card-head">
+          <view class="step-badge">1</view>
+          <text class="card-title">微信手机号快捷登录</text>
         </view>
+
+        <view class="hint-box">
+          <van-icon name="info-o" size="30rpx" color="#1D4ED8" />
+          <text class="hint-box-text">点击下方按钮，通过微信授权手机号自动核验报名信息，无需输入验证码</text>
+        </view>
+
         <button
-          class="primary-btn"
+          class="btn btn--primary"
           open-type="getPhoneNumber"
           bindgetphonenumber="onQuickAuth"
           loading="{{authLoading}}"
           disabled="{{authLoading}}"
-        >微信手机号快捷登录</button>
+        >
+          <view class="btn-icon"><van-icon name="wechat-pay" size="32rpx" color="#FFFFFF" /></view>
+          <text>微信手机号快捷登录</text>
+        </button>
       </block>
 
-      <!-- 短信验证码 -->
+      <!-- ② 短信验证码 -->
       <block wx:else>
-        <view class="field">
-          <input
-            class="field-input"
-            type="number"
-            maxlength="11"
-            placeholder="请输入报名手机号"
-            placeholder-class="field-placeholder"
-            value="{{phone}}"
-            bindinput="onPhoneInput"
-          />
+        <view class="card-head">
+          <view class="step-badge">2</view>
+          <text class="card-title">短信验证码登录</text>
         </view>
+
         <view class="field">
-          <input
-            class="field-input field-input--code"
-            type="number"
-            maxlength="6"
-            placeholder="6 位验证码"
-            placeholder-class="field-placeholder"
-            value="{{smsCode}}"
-            bindinput="onSmsCodeInput"
-          />
-          <view
-            class="code-btn {{smsCountdown > 0 ? 'code-btn--disabled' : ''}}"
-            bindtap="onSendSms"
-          >{{smsCountdown > 0 ? smsCountdown + 's' : '获取验证码'}}</view>
+          <text class="field-label">报名手机号</text>
+          <view class="field-box">
+            <input
+              class="field-input"
+              type="number"
+              maxlength="11"
+              placeholder="请输入报名手机号"
+              placeholder-class="field-placeholder"
+              value="{{phone}}"
+              bindinput="onPhoneInput"
+            />
+          </view>
         </view>
+
+        <view class="field">
+          <text class="field-label">短信验证码</text>
+          <view class="field-box">
+            <input
+              class="field-input field-input--code"
+              type="number"
+              maxlength="6"
+              placeholder="6 位验证码"
+              placeholder-class="field-placeholder"
+              value="{{smsCode}}"
+              bindinput="onSmsCodeInput"
+            />
+            <view
+              class="code-btn {{smsCountdown > 0 ? 'code-btn--disabled' : ''}}"
+              bindtap="onSendSms"
+            >{{smsCountdown > 0 ? smsCountdown + 's 后重发' : '获取验证码'}}</view>
+          </view>
+        </view>
+
         <button
-          class="primary-btn"
+          class="btn btn--primary"
           bindtap="onSmsAuth"
           loading="{{authLoading}}"
           disabled="{{authLoading}}"
         >验证并进入</button>
       </block>
 
-      <view class="help-text">
-        仅限已报名普通话考试的人员缴费；如查不到报名记录，请联系学校核实名单。
+      <view class="help-text">仅限已报名普通话考试的人员缴费；如查不到报名记录，请联系学校核实名单。</view>
+    </view>
+
+    <!-- 联系学校入口 -->
+    <view class="entry-card" bindtap="onCallService">
+      <view class="entry-icon">
+        <van-icon name="phone-o" size="36rpx" color="#2563EB" />
       </view>
-      <view class="link-text" bindtap="onCallService">联系学校</view>
+      <view class="entry-body">
+        <view class="entry-title">联系学校</view>
+        <view class="entry-desc">查不到报名记录？拨打老师电话核实</view>
+      </view>
+      <view class="entry-arrow"><van-icon name="arrow" size="28rpx" color="#94A3B8" /></view>
     </view>
   </block>
 
@@ -89,13 +148,19 @@
   <!-- 2. 表单页：选身份 + 传材料 -->
   <!-- ============================================================ -->
   <block wx:if="{{view === 'form'}}">
-    <!-- 人员信息卡 -->
+    <!-- ① 报名信息 -->
     <view class="card" wx:if="{{person}}">
-      <view class="card-title">报名信息</view>
-      <view class="info-row">
-        <text class="info-label">姓名</text>
-        <text class="info-value">{{person.name || '-'}}</text>
+      <view class="person-head">
+        <view class="person-avatar">{{personInitial || '学'}}</view>
+        <view style="flex:1;margin-left:20rpx;">
+          <view class="person-name">{{person.name || '-'}}</view>
+          <view class="person-tag">
+            <view class="person-tag-icon"><van-icon name="checked" size="22rpx" color="#059669" /></view>
+            <text>身份已核验</text>
+          </view>
+        </view>
       </view>
+
       <view class="info-row" wx:if="{{person.org_name}}">
         <text class="info-label">单位</text>
         <text class="info-value">{{person.org_name}}</text>
@@ -104,12 +169,20 @@
         <text class="info-label">手机号</text>
         <text class="info-value">{{person.phone_masked || '-'}}</text>
       </view>
-      <view class="link-text link-text--left" bindtap="onReportNotSelf">信息不是我本人？</view>
+
+      <view class="link-text link-text--left" bindtap="onReportNotSelf">
+        <view class="link-text-icon"><van-icon name="warning-o" size="26rpx" color="#2563EB" /></view>
+        <text>信息不是我本人？</text>
+      </view>
     </view>
 
-    <!-- 身份选择 -->
+    <!-- ② 选择身份 -->
     <view class="card">
-      <view class="card-title">选择身份</view>
+      <view class="card-head">
+        <view class="step-badge">2</view>
+        <text class="card-title">选择身份</text>
+      </view>
+
       <view class="id-list">
         <view
           wx:for="{{identityOptions}}"
@@ -130,12 +203,16 @@
       </view>
     </view>
 
-    <!-- 认证材料 -->
+    <!-- ③ 认证材料 -->
     <view class="card" wx:if="{{needMaterial}}">
-      <view class="card-title">
-        认证材料
-        <text class="card-title-hint">（必传，最多 {{maxMaterialCount}} 张）</text>
+      <view class="material-head">
+        <view class="card-head" style="margin-bottom:0;">
+          <view class="step-badge">3</view>
+          <text class="card-title">认证材料</text>
+        </view>
+        <text class="material-count">已上传 {{materials.length}} / {{maxMaterialCount}} 张</text>
       </view>
+
       <view class="material-grid">
         <view
           wx:for="{{materials}}"
@@ -144,7 +221,7 @@
         >
           <image class="material-img" src="{{item.localPath}}" mode="aspectFill" bindtap="onPreviewMaterial" data-index="{{index}}" />
           <view class="material-del" catchtap="onRemoveMaterial" data-index="{{index}}">
-            <text class="vi" style="font-family:vant-icon,sans-serif;font-size:24rpx;color:#FFFFFF;">×</text>
+            <van-icon name="cross" size="24rpx" color="#FFFFFF" />
           </view>
         </view>
         <view
@@ -152,16 +229,20 @@
           class="material-add"
           bindtap="onChooseMaterial"
         >
-          <van-loading wx:if="{{uploading}}" type="circular" size="36rpx" color="#94A3B8" />
-          <text wx:else class="vi" style="font-family:vant-icon,sans-serif;font-size:48rpx;color:#94A3B8;">+</text>
+          <van-loading wx:if="{{uploading}}" type="circular" size="36rpx" color="#64748B" />
+          <van-icon wx:else name="photograph" size="48rpx" color="#64748B" />
           <text class="material-add-text">上传材料</text>
         </view>
       </view>
+
+      <view class="help-text" style="text-align:left;">
+        请上传能证明本人身份的证件照片（如身份证、学生证、工作证等），最多 {{maxMaterialCount}} 张。
+      </view>
     </view>
 
-    <view class="submit-area">
+    <view class="action-bar">
       <button
-        class="primary-btn"
+        class="btn btn--primary"
         bindtap="onSubmitOrder"
         loading="{{submitting}}"
         disabled="{{submitting || !selectedIdType}}"
@@ -175,33 +256,46 @@
   <block wx:if="{{view === 'order' && order}}">
     <!-- 状态横幅 -->
     <view class="status-banner status-banner--{{orderStatus}}">
-      <block wx:if="{{orderStatus === 'unpaid'}}">
-        <view class="status-title">待缴费</view>
-        <view class="status-sub">请在下方完成支付，支付后进入审核</view>
-      </block>
-      <block wx:elif="{{orderStatus === 'auditing'}}">
-        <view class="status-title">审核中</view>
-        <view class="status-sub">缴费成功，学校正在审核您的报名信息</view>
-      </block>
-      <block wx:elif="{{orderStatus === 'done'}}">
-        <view class="status-title">报名成功</view>
-        <view class="status-sub">审核已通过，请按学校通知参加考试</view>
-      </block>
-      <block wx:elif="{{orderStatus === 'rejected'}}">
-        <view class="status-title">需要重新提交</view>
-        <view class="status-sub">审核未通过，请按下方提示修改后重新提交</view>
-      </block>
+      <view class="status-icon">
+        <van-icon wx:if="{{orderStatus === 'unpaid'}}" name="balance-pay" size="48rpx" color="#FFFFFF" />
+        <van-icon wx:elif="{{orderStatus === 'auditing'}}" name="clock-o" size="48rpx" color="#FFFFFF" />
+        <van-icon wx:elif="{{orderStatus === 'done'}}" name="success" size="48rpx" color="#FFFFFF" />
+        <van-icon wx:elif="{{orderStatus === 'rejected'}}" name="warning-o" size="48rpx" color="#FFFFFF" />
+      </view>
+      <view class="status-body">
+        <block wx:if="{{orderStatus === 'unpaid'}}">
+          <view class="status-title">待缴费</view>
+          <view class="status-sub">请在下方完成支付，支付后进入审核</view>
+        </block>
+        <block wx:elif="{{orderStatus === 'auditing'}}">
+          <view class="status-title">审核中</view>
+          <view class="status-sub">缴费成功，学校正在审核您的报名信息</view>
+        </block>
+        <block wx:elif="{{orderStatus === 'done'}}">
+          <view class="status-title">报名成功</view>
+          <view class="status-sub">审核已通过，请按学校通知参加考试</view>
+        </block>
+        <block wx:elif="{{orderStatus === 'rejected'}}">
+          <view class="status-title">需要重新提交</view>
+          <view class="status-sub">审核未通过，请按下方提示修改后重新提交</view>
+        </block>
+      </view>
     </view>
 
     <!-- 驳回原因 -->
     <view class="reject-box" wx:if="{{orderStatus === 'rejected' && order.audit_remark}}">
-      <text class="reject-label">驳回原因</text>
+      <view class="reject-head">
+        <van-icon name="warning-o" size="28rpx" color="#DC2626" />
+        <text class="reject-label">驳回原因</text>
+      </view>
       <text class="reject-text">{{order.audit_remark}}</text>
     </view>
 
     <!-- 缴费信息 -->
     <view class="card">
-      <view class="card-title">缴费信息</view>
+      <view class="card-head">
+        <text class="card-title" style="margin-left:0;">缴费信息</text>
+      </view>
       <view class="info-row">
         <text class="info-label">姓名</text>
         <text class="info-value">{{order.name || '-'}}</text>
@@ -211,16 +305,17 @@
         <text class="info-value">{{order.id_type_label || '-'}}</text>
       </view>
       <view class="info-row">
-        <text class="info-label">金额</text>
-        <text class="info-value info-value--amount">¥{{order.amount_yuan}}</text>
-      </view>
-      <view class="info-row">
         <text class="info-label">手机号</text>
         <text class="info-value">{{order.phone_masked || '-'}}</text>
       </view>
       <view class="info-row">
         <text class="info-label">订单号</text>
-        <text class="info-value info-value--mono" bindtap="onCopyOrderNo">{{order.order_no}}</text>
+        <view style="display:flex;align-items:center;">
+          <text class="info-value info-value--mono">{{order.order_no}}</text>
+          <view class="info-copy" bindtap="onCopyOrderNo">
+            <van-icon name="records-o" size="28rpx" color="#2563EB" />
+          </view>
+        </view>
       </view>
       <view class="info-row" wx:if="{{order.paid_at}}">
         <text class="info-label">缴费时间</text>
@@ -230,12 +325,21 @@
         <text class="info-label">提交次数</text>
         <text class="info-value">第 {{order.submit_count}} 次</text>
       </view>
+      <view class="info-row">
+        <text class="info-label">应付金额</text>
+        <text class="info-value info-value--amount">¥{{order.amount_yuan}}</text>
+      </view>
     </view>
 
     <!-- 已上传材料 -->
     <view class="card" wx:if="{{order.material_count > 0}}">
-      <view class="card-title">已提交材料（{{order.material_count}} 张）</view>
-      <view class="material-grid material-grid--readonly">
+      <view class="material-head">
+        <view class="card-head" style="margin-bottom:0;">
+          <text class="card-title" style="margin-left:0;">已提交材料</text>
+        </view>
+        <text class="material-count">共 {{order.material_count}} 张</text>
+      </view>
+      <view class="material-grid">
         <view class="material-item" wx:for="{{materials}}" wx:key="key">
           <image class="material-img" src="{{item.url}}" mode="aspectFill"
                  bindtap="onPreviewMaterial" data-index="{{index}}" />
@@ -244,45 +348,59 @@
     </view>
 
     <!-- 操作区 -->
-    <view class="submit-area">
+    <view class="action-bar">
       <block wx:if="{{orderStatus === 'unpaid'}}">
         <button
-          class="primary-btn"
+          class="btn btn--cta"
           bindtap="onPay"
           loading="{{paying}}"
           disabled="{{paying}}"
-        >立即支付 ¥{{order.amount_yuan}}</button>
-        <button class="ghost-btn" bindtap="onEditOrder">修改身份或材料</button>
-        <button class="ghost-btn" bindtap="onRefreshStatus">我已支付，刷新状态</button>
+        >
+          <view class="btn-icon"><van-icon name="cash-o" size="32rpx" color="#FFFFFF" /></view>
+          <text>立即支付 ¥{{order.amount_yuan}}</text>
+        </button>
+        <button class="btn btn--ghost" bindtap="onEditOrder">修改身份或材料</button>
+        <button class="btn btn--ghost" bindtap="onRefreshStatus">我已支付，刷新状态</button>
       </block>
 
       <block wx:elif="{{orderStatus === 'rejected'}}">
-        <button
-          class="primary-btn"
-          bindtap="onEditOrder"
-        >修改并重新提交</button>
-        <view class="refund-tip">
-          重新提交前，如已缴费，学校将原路退回该笔费用，请留意微信到账通知。
+        <button class="btn btn--primary" bindtap="onEditOrder">修改并重新提交</button>
+        <view class="tip-box tip-box--warn">
+          <view class="tip-box-icon"><van-icon name="info-o" size="28rpx" color="#92400E" /></view>
+          <text class="tip-box-text">重新提交前，如已缴费，学校将原路退回该笔费用，请留意微信到账通知。</text>
         </view>
       </block>
 
       <block wx:elif="{{orderStatus === 'auditing'}}">
-        <button class="ghost-btn" bindtap="onRefreshStatus">刷新审核状态</button>
+        <button class="btn btn--ghost" bindtap="onRefreshStatus">刷新审核状态</button>
       </block>
 
       <block wx:else>
-        <view class="done-tip">
-          <text class="vi" style="font-family:vant-icon,sans-serif;font-size:32rpx;color:#10B981;">✓</text>
-          <text class="done-tip-text">全部流程已完成</text>
+        <view class="tip-box tip-box--success">
+          <view class="tip-box-icon"><van-icon name="checked" size="28rpx" color="#059669" /></view>
+          <text class="tip-box-text">全部流程已完成，请留意学校通知</text>
         </view>
       </block>
+    </view>
 
-      <view class="link-text" bindtap="onCallService">遇到问题？联系学校</view>
+    <!-- 联系学校 -->
+    <view class="entry-card" bindtap="onCallService" style="margin-top:24rpx;">
+      <view class="entry-icon">
+        <van-icon name="phone-o" size="36rpx" color="#2563EB" />
+      </view>
+      <view class="entry-body">
+        <view class="entry-title">遇到问题？联系学校</view>
+        <view class="entry-desc">潘老师 · {{servicePhone || '详见学校通知'}}</view>
+      </view>
+      <view class="entry-arrow"><van-icon name="arrow" size="28rpx" color="#94A3B8" /></view>
     </view>
 
     <!-- 历史记录 -->
-    <view class="card" wx:if="{{history.length > 1}}">
-      <view class="card-title">缴费记录</view>
+    <view class="card" wx:if="{{history.length > 1}}" style="margin-top:24rpx;">
+      <view class="card-head">
+        <view class="step-badge">历</view>
+        <text class="card-title">缴费记录</text>
+      </view>
       <view class="history-row" wx:for="{{history}}" wx:key="order_no">
         <view class="history-left">
           <text class="history-no">{{item.order_no}}</text>
@@ -290,7 +408,7 @@
         </view>
         <view class="history-right">
           <text class="history-amount">¥{{item.amount_yuan}}</text>
-          <text class="history-state history-state--{{item.audit_status}}">
+          <text class="history-state history-state--{{item.refund_status > 0 ? 3 : item.audit_status}}">
             <block wx:if="{{item.refund_status > 0}}">已退款</block>
             <block wx:elif="{{item.audit_status === 1}}">已通过</block>
             <block wx:elif="{{item.audit_status === 2}}">已驳回</block>

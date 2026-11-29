@@ -1,7 +1,7 @@
 {
   "navigationBarTitleText": "普通话考试缴费",
-  "backgroundColor": "#EEF2F7",
-  "navigationBarBackgroundColor": "#2563EB",
+  "backgroundColor": "#F1F5F9",
+  "navigationBarBackgroundColor": "#1D4ED8",
   "navigationBarTextStyle": "white",
   "disableScroll": false,
   "usingComponents": {
