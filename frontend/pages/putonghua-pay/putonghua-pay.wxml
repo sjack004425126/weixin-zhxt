@@ -257,10 +257,10 @@
     <!-- 状态横幅 -->
     <view class="status-banner status-banner--{{orderStatus}}">
       <view class="status-icon">
-        <van-icon wx:if="{{orderStatus === 'unpaid'}}" name="balance-pay" size="48rpx" color="#FFFFFF" />
-        <van-icon wx:elif="{{orderStatus === 'auditing'}}" name="clock-o" size="48rpx" color="#FFFFFF" />
-        <van-icon wx:elif="{{orderStatus === 'done'}}" name="success" size="48rpx" color="#FFFFFF" />
-        <van-icon wx:elif="{{orderStatus === 'rejected'}}" name="warning-o" size="48rpx" color="#FFFFFF" />
+        <van-icon wx:if="{{orderStatus === 'unpaid'}}" name="balance-o" size="42rpx" color="#2563EB" />
+        <van-icon wx:elif="{{orderStatus === 'auditing'}}" name="clock-o" size="42rpx" color="#D97706" />
+        <van-icon wx:elif="{{orderStatus === 'done'}}" name="checked" size="42rpx" color="#059669" />
+        <van-icon wx:elif="{{orderStatus === 'rejected'}}" name="warning-o" size="42rpx" color="#DC2626" />
       </view>
       <view class="status-body">
         <block wx:if="{{orderStatus === 'unpaid'}}">

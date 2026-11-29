@@ -711,50 +711,71 @@ page {
    11. 状态横幅
    ========================================================================== */
 
+/* ==========================================================================
+   11. 状态横幅
+   --------------------------------------------------------------------------
+   设计：白底信息卡 + 左侧主色竖条 + 圆形图标底座 + 浅色底衬。
+   不用大面积色块，避免与顶部蓝色导航栏糊成一片，也让「待缴费」这类
+   文字在小字号下保持足够对比度。
+   ========================================================================== */
+
 .status-banner {
   position: relative;
   display: flex;
-  align-items: flex-start;
-  padding: 34rpx 32rpx;
+  align-items: center;
+  padding: 28rpx 28rpx 28rpx 32rpx;
   margin-bottom: 24rpx;
+  background: var(--bg-card);
   border-radius: var(--radius-card);
-  color: #FFFFFF;
+  box-shadow: var(--shadow-sm);
   overflow: hidden;
 }
 
+/* 左侧主色竖条：状态的第一视觉锚点 */
+.status-banner::before {
+  content: '';
+  position: absolute;
+  left: 0;
+  top: 0;
+  bottom: 0;
+  width: 8rpx;
+}
+
+/* 右上角浅色装饰圆：极低对比度，只做层次不抢视线 */
 .status-banner::after {
   content: '';
   position: absolute;
-  right: -60rpx;
-  top: -80rpx;
-  width: 240rpx;
-  height: 240rpx;
+  right: -100rpx;
+  top: -120rpx;
+  width: 260rpx;
+  height: 260rpx;
   border-radius: 50%;
-  background: rgba(255, 255, 255, .12);
+  background: rgba(37, 99, 235, .04);
 }
 
-.status-banner--unpaid {
-  background: linear-gradient(135deg, #1D4ED8, #3B82F6);
-}
+.status-banner--unpaid::before  { background: var(--primary); }
+.status-banner--auditing::before { background: var(--warn); }
+.status-banner--done::before     { background: var(--success); }
+.status-banner--rejected::before { background: var(--danger); }
 
-.status-banner--auditing {
-  background: linear-gradient(135deg, #B45309, #D97706);
-}
-
-.status-banner--done {
-  background: linear-gradient(135deg, #047857, #059669);
-}
-
-.status-banner--rejected {
-  background: linear-gradient(135deg, #B91C1C, #DC2626);
-}
-
+/* 图标底座：圆形浅色圆 + 语义色图标 */
 .status-icon {
   position: relative;
   z-index: 1;
   flex-shrink: 0;
-  margin-right: 20rpx;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 84rpx;
+  height: 84rpx;
+  margin-right: 24rpx;
+  border-radius: 50%;
 }
+
+.status-banner--unpaid  .status-icon { background: var(--primary-soft); }
+.status-banner--auditing .status-icon { background: var(--warn-soft); }
+.status-banner--done     .status-icon { background: var(--success-soft); }
+.status-banner--rejected .status-icon { background: var(--danger-soft); }
 
 .status-body {
   position: relative;
@@ -763,17 +784,26 @@ page {
   min-width: 0;
 }
 
+/* 状态标题：深色文字 + 左侧小色条呼应图标 */
 .status-title {
-  font-size: 38rpx;
+  display: flex;
+  align-items: center;
+  font-size: 34rpx;
   font-weight: 700;
   line-height: 1.35;
+  color: var(--text);
 }
 
+.status-banner--unpaid  .status-title { color: var(--primary-d); }
+.status-banner--auditing .status-title { color: #92400E; }
+.status-banner--done     .status-title { color: #047857; }
+.status-banner--rejected .status-title { color: #B91C1C; }
+
 .status-sub {
-  margin-top: 10rpx;
+  margin-top: 8rpx;
   font-size: 25rpx;
   line-height: 1.6;
-  opacity: .92;
+  color: var(--muted);
 }
 
 /* ==========================================================================

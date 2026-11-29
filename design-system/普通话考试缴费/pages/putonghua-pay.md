@@ -165,8 +165,8 @@ font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Helvetica Neue",
 
 ```
 ┌─────────────────────────────────┐
-│  状态横幅（按状态着色 + 图标）      │
-│  ✓ 报名成功 / 审核中 / 需重交      │
+│ ▌ ◉  待缴费                      │  ← 白底卡 + 左色条 + 圆形图标底座
+│     请在下方完成支付，支付后进入审核 │
 ├─────────────────────────────────┤
 │  驳回原因（红底红边，仅驳回时）      │
 ├─────────────────────────────────┤
@@ -184,7 +184,11 @@ font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Helvetica Neue",
 ```
 
 **要点**
-- 状态横幅加 **状态图标**（checked / clock-o / warning-o），不靠颜色单独传达信息
+- 状态横幅采用 **白底信息卡 + 左侧主色竖条 + 圆形浅色图标底座**，而非大面积色块：
+  - 原因一：导航栏本身就是蓝色，大色块横幅会与之糊成一片，状态失去视觉锚点
+  - 原因二：白字蓝底的小字号对比度不足，改用语义色**深调文字**（如 `#1D4ED8`）后更易读
+  - 装饰圆从 `rgba(255,255,255,.12)` 降到 `rgba(37,99,235,.04)`，只做层次不抢视线
+- 状态横幅加 **状态图标**（balance-o / clock-o / checked / warning-o），不靠颜色单独传达信息
   （UX 规则：Color is not the only indicator）
 - 金额行 **加粗放大 + 主色**，是本页第二强视觉焦点（仅次于 CTA）
 - 订单号用 **等宽字体 + 复制图标**，而不是"点了就复制"的无提示交互
@@ -213,17 +217,21 @@ font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Helvetica Neue",
 | 手机 / 电话 | `van-icon-phone-o` |
 | 微信快捷登录 | `van-icon-wechat-pay` |
 | 照片 | `van-icon-photograph` |
-| 已核验 | `van-icon-checked` / `van-icon-medal-o` |
-| 审核中 | `van-icon-clock-o` |
-| 驳回 | `van-icon-warning-o` |
-| 完成 | `van-icon-success` |
+| 已核验（徽章 / 完成态） | `van-icon-checked` |
+| 待缴费（状态横幅） | `van-icon-balance-o` |
+| 审核中（状态横幅） | `van-icon-clock-o` |
+| 驳回（状态横幅 / 链接） | `van-icon-warning-o` |
+| 说明提示 | `van-icon-info-o` |
 | 复制 | `van-icon-records-o` |
 | 记录 | `van-icon-todo-list-o` |
 | 删除 | `van-icon-delete-o` |
-| 支付 | `van-icon-balance-pay` / `van-icon-cash-o` |
+| 支付（CTA 按钮） | `van-icon-cash-o` |
 | 关闭 | `van-icon-cross` |
 
 **禁止**用 emoji（✓ / × / + / ⏱ / ⚠）当图标 —— 全部替换为字体图标。
+
+> 状态横幅图标只用**单色描边型**（`-o` 后缀或 `checked`），不用 `balance-pay`
+> 这类多细节实心图标 —— 42rpx 下细节会糊成一团，看不出语义。
 
 ---
 
