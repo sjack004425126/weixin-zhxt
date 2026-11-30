@@ -351,8 +351,6 @@ def send_sms_code(redis_client, phone: str) -> Tuple[bool, str]:
 
     返回 ``(是否成功, 提示文案)``。
     """
-    from utils.sms import SMSTool
-
     p = normalize_phone(phone)
     if not p:
         return False, "请输入正确的手机号"
@@ -374,13 +372,18 @@ def send_sms_code(redis_client, phone: str) -> Tuple[bool, str]:
         return False, "验证码发送失败，请稍后重试"
 
     try:
-        sms_tool = SMSTool()
-        result = sms_tool.send_verify_sms(p, code)
+        # 验证码走腾讯云专用模板 2726397（SMSTencentTool 内部固定），
+        # 创蓝 verify 模板当前网关参数校验不通过，暂不使用。
+        from utils.sms_tencent import SMSTencentTool
+        result = SMSTencentTool().send_verify_sms(p, code)
         if not result or not result.get("success"):
-            logger.warning("[pth] 验证码短信发送失败 phone=%s", mask_phone(p))
+            logger.warning(
+                "[pth] 验证码短信发送失败 phone=%s msg=%s",
+                mask_phone(p), (result or {}).get("msg"),
+            )
             return False, "验证码发送失败，请稍后重试"
     except Exception as e:
-        logger.error("[pth] 验证码短信异常: %s", e)
+        logger.error("[pth] 验证码短信异常: %s", e, exc_info=True)
         return False, "验证码发送失败，请稍后重试"
 
     return True, "验证码已发送"

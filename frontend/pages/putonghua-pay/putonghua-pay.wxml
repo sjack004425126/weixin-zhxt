@@ -75,7 +75,7 @@
           disabled="{{authLoading}}"
         >
           <view class="btn-icon"><van-icon name="wechat-pay" size="32rpx" color="#FFFFFF" /></view>
-          <text>微信手机号快捷登录</text>
+          <text>手机号快捷认证</text>
         </button>
       </block>
 
