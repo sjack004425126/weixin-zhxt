@@ -207,6 +207,22 @@ async def update_order_status(
             logging.warning(f"未找到订单: {order_no} (表: {table_name})")
             return False
 
+        # 更新订单状态（pth_payinfo 走这里时，o_paytime 是 DateTime 列，
+        # 必须用 service 层统一解析微信 ISO 时间字符串，不能直接塞字符串）
+        if table_name == 'pth_payinfo':
+            from services.putonghua_service import mark_order_paid
+            order = db.query(model_class).filter_by(o_order_no=order_no).first()
+            if order and (order.o_status == 1 and order.o_trade_no):
+                logging.info(f"订单已支付，跳过更新: {order_no}")
+                return True
+            if not order:
+                logging.warning(f"未找到订单: {order_no} (表: {table_name})")
+                return False
+            mark_order_paid(db, order, transaction_id or '', success_time)
+            db.commit()
+            logging.info(f"订单更新成功: {order_no}, transaction_id: {transaction_id}, table: {table_name}")
+            return True
+
         # 检查是否已经更新过（防止重复回调）
         if order.o_status == 1 and order.o_trade_no:
             logging.info(f"订单已支付，跳过更新: {order_no}")

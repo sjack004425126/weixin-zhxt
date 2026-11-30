@@ -83,6 +83,61 @@ ID_TYPE_OTHER = "other"
 # 工具
 # ============================================================
 
+def parse_wechat_paytime(value: Any) -> Optional[datetime]:
+    """解析微信返回的 success_time 为 datetime。
+
+    微信 V3 返回形如 ``2026-11-30T18:00:00+08:00``；直接把字符串塞给
+    SQLAlchemy 的 DateTime 列不可靠（不同驱动行为不同）。这里统一解析，
+    解析不出来就返回 None，由调用方决定是否保留原值。
+    """
+    if not value:
+        return None
+    if isinstance(value, datetime):
+        return value
+    s = str(value).strip().replace("T", " ")
+    # 去掉时区后缀：+08:00 / Z
+    s = re.sub(r'\+[\d:]+$', '', s).replace('Z', '').strip()
+    for fmt in ("%Y-%m-%d %H:%M:%S", "%Y-%m-%d %H:%M", "%Y-%m-%d"):
+        try:
+            return datetime.strptime(s, fmt)
+        except ValueError:
+            continue
+    return None
+
+
+def mark_order_paid(
+    db: Session,
+    order: PthPayinfo,
+    transaction_id: str,
+    success_time: Any = None,
+) -> bool:
+    """把订单标记为已支付，并写回微信支付订单号 o_trade_no。
+
+    幂等：已支付且已有 o_trade_no 时不重复写。已支付但缺 o_trade_no 时
+    仍补齐（修复历史数据 / 回调丢失的场景）。
+
+    返回是否发生了变更。
+    """
+    if not order:
+        return False
+    changed = False
+    if (order.o_status or 0) != 1:
+        order.o_status = 1
+        changed = True
+    if transaction_id and (order.o_trade_no or "") != transaction_id:
+        order.o_trade_no = transaction_id
+        changed = True
+    t = parse_wechat_paytime(success_time)
+    if t and order.o_paytime != t:
+        order.o_paytime = t
+        changed = True
+    if changed:
+        db.flush()
+        logger.info("[pth] 标记订单已支付 order_no=%s trade_no=%s",
+                    order.o_order_no, order.o_trade_no)
+    return changed
+
+
 def normalize_phone(phone: Any) -> str:
     """手机号归一化 → 纯 11 位数字。
 
@@ -521,6 +576,7 @@ def serialize_order(order: Optional[PthPayinfo]) -> Optional[Dict[str, Any]]:
         return None
     return {
         "order_no": order.o_order_no,
+        "trade_no": order.o_trade_no or "",
         "batch_id": order.o_pc,
         "name": order.o_name or "",
         "phone_masked": mask_phone(order.o_phone),
@@ -635,4 +691,6 @@ __all__ = [
     "serialize_order",
     "can_resubmit",
     "sync_unpaid_order_amount",
+    "parse_wechat_paytime",
+    "mark_order_paid",
 ]

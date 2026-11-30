@@ -588,25 +588,39 @@ async def query_order_status(
     db: Session = DatabaseDep,
     redis_client=RedisDep,
 ):
-    """主动查询微信支付状态（处理回调延迟的情况）。"""
+    """主动查询微信支付状态（处理回调延迟的情况）。
+
+    支付成功后小程序会立刻调本接口：查微信 → 写回 o_status / o_trade_no /
+    o_paytime，不必等微信回调。已支付但缺 o_trade_no 的历史单也会补齐，
+    否则管理端退款会因「缺少微信支付订单号」失败。
+    """
     _require_session(redis_client, x_pth_session)
 
     order = pth.get_order_by_no(db, order_no)
     if not order:
         return _err("缴费单不存在")
 
-    if order.o_status == 0:
-        # 未支付单按最新收费标准同步金额（费用配置可能已被管理员改动）
+    # 无交易号时可安全按最新收费标准同步金额（有交易号说明已付款，不能改价）
+    if (order.o_status or 0) == 0 and not order.o_trade_no:
         pth.sync_unpaid_order_amount(db, order)
+
+    # 未支付，或已支付但缺微信订单号（回调丢失/历史数据）→ 都查一次微信
+    need_query = (order.o_status or 0) == 0 or not order.o_trade_no
+    if need_query:
         try:
             wx_pay = WxPayUtil()
             result = wx_pay.query_order(order.o_order_no)
             if result.get("success"):
-                order.o_status = 1
-                order.o_trade_no = result.get("transaction_id") or order.o_trade_no
-                order.o_paytime = result.get("success_time") or order.o_paytime
-                db.flush()
-                logger.info("[pth] 主动同步支付成功 order_no=%s", order.o_order_no)
+                pth.mark_order_paid(
+                    db, order,
+                    result.get("transaction_id") or "",
+                    result.get("success_time"),
+                )
+            elif (order.o_status or 0) == 1 and not order.o_trade_no:
+                logger.warning(
+                    "[pth] 已支付单缺交易号，微信查询未成功 order_no=%s state=%s",
+                    order.o_order_no, result.get("trade_state"),
+                )
         except Exception as e:
             logger.warning("[pth] 查询支付状态失败: %s", e)
 

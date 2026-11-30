@@ -159,12 +159,31 @@ function prepay(orderNo, loginCode) {
 }
 
 /**
- * 查询支付状态
+ * 查询支付状态（同步微信侧结果，写回 o_status / o_trade_no / o_paytime）
  * @param {string} orderNo 订单号
  */
 function queryOrderStatus(orderNo) {
   return http.get('/pth/order/status', { order_no: orderNo },
     withSession({ showLoading: false }));
+}
+
+/**
+ * 支付成功后同步订单状态（最多重试 3 次，应对微信侧查询延迟）。
+ *
+ * 为什么不直接 _loadMyOrder()：那个接口只读本地订单快照，不会去问微信，
+ * 回调也可能延迟，导致 o_trade_no 一直为空、管理端无法退款。
+ *
+ * @param {string} orderNo 订单号
+ * @returns {Promise<object|null>} 支付成功后的订单，未成功返回 null
+ */
+function confirmPayment(orderNo) {
+  const delay = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+  const attempt = (i) => queryOrderStatus(orderNo).then((data) => {
+    if (data && data.pay_status === 1) return data;
+    if (i >= 2) return null;       // 3 次仍未成功，交给微信回调兜底
+    return delay(1000).then(() => attempt(i + 1));
+  });
+  return attempt(0);
 }
 
 /**
@@ -207,6 +226,7 @@ module.exports = {
   createOrder,
   prepay,
   queryOrderStatus,
+  confirmPayment,
   getMyOrder,
   resubmit,
   reportNotSelf

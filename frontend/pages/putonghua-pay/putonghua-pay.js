@@ -317,6 +317,15 @@ createPage({
         this.setData({ view: V_ORDER });
         // 有单据时同步一次身份选项（金额以单据为准）
         this._loadIdentityOptions();
+
+        // 历史遗留：已支付但缺微信订单号（管理端会无法退款）→ 主动修复
+        if (order.pay_status === 1 && !order.trade_no) {
+          pth.queryOrderStatus(order.order_no).then((fixed) => {
+            if (fixed && fixed.trade_no) {
+              this.setData({ order: fixed, orderStatus: this._deriveStatus(fixed) });
+            }
+          }).catch(() => {});
+        }
       } else if (silent) {
         // 有 session 但没单据 → 回到表单
         this.setData({ view: V_FORM });
@@ -408,8 +417,20 @@ createPage({
         });
       });
 
-      this.showSuccess('缴费成功');
-      this._loadMyOrder();
+      // 支付成功 → 立刻查微信并写回 o_status / o_trade_no / o_paytime，
+      // 不等回调（回调可能延迟或丢失，缺 o_trade_no 会导致管理端无法退款）
+      const confirmed = await pth.confirmPayment(order.order_no);
+      if (confirmed && confirmed.pay_status === 1) {
+        this.setData({
+          order: confirmed,
+          orderStatus: ST.AUDITING
+        });
+        this.showSuccess('缴费成功，已进入审核');
+      } else {
+        // 3 次仍查不到：先刷新本地状态，提示用户稍后再查
+        this.showInfo('支付已提交，正在同步结果，请稍后刷新');
+        this._loadMyOrder();
+      }
     } catch (err) {
       const msg = err.message || '';
       if (msg.includes('取消')) {
@@ -430,12 +451,13 @@ createPage({
     if (!order || !order.order_no) return;
     try {
       const data = await pth.queryOrderStatus(order.order_no);
+      if (!data) return;
       this.setData({
         order: data,
         orderStatus: this._deriveStatus(data)
       });
-      if (data && data.pay_status === 1) {
-        this.showSuccess('缴费成功');
+      if (data.pay_status === 1) {
+        this.showSuccess(data.trade_no ? '缴费成功' : '支付已确认，正在同步交易号');
       }
     } catch (err) {
       this.showError(err.message || '状态查询失败');
