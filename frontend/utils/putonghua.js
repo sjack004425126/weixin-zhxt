@@ -18,10 +18,14 @@ const getSession = () => wx.getStorageSync(SESSION_KEY) || '';
 const setSession = (token) => wx.setStorageSync(SESSION_KEY, token || '');
 const clearSession = () => wx.removeStorageSync(SESSION_KEY);
 
+// pth 独立认证：401 只 reject，不触发全局 refresh / 跳 user-center
+const PTH_OPTS = { skipAuthRedirect: true };
+
 // 需要 session 的请求统一加头
 function withSession(options = {}) {
   const token = getSession();
   return {
+    ...PTH_OPTS,
     ...options,
     header: {
       'Content-Type': 'application/json',
@@ -29,6 +33,11 @@ function withSession(options = {}) {
       ...(token ? { 'X-Pth-Session': token } : {})
     }
   };
+}
+
+/** 退出普通话缴费登录（只清 pth session，不动其它端的登录态） */
+function logout() {
+  clearSession();
 }
 
 // ------------------------------------------------------------------
@@ -44,7 +53,7 @@ function authQuick(phoneCode, loginCode) {
   return http.post('/pth/auth/quick', {
     phone_code: phoneCode,
     login_code: loginCode || ''
-  }, { showLoading: true, loadingTitle: '正在核验身份...' }).then((data) => {
+  }, { ...PTH_OPTS, showLoading: true, loadingTitle: '正在核验身份...' }).then((data) => {
     if (data && data.session_token) setSession(data.session_token);
     return data;
   });
@@ -56,7 +65,7 @@ function authQuick(phoneCode, loginCode) {
  */
 function sendSmsCode(phone) {
   return http.post('/pth/auth/sms/send', { phone }, {
-    showLoading: true,
+    ...PTH_OPTS, showLoading: true,
     loadingTitle: '发送中...'
   });
 }
@@ -72,7 +81,7 @@ function authSms(phone, code, loginCode) {
     phone,
     code,
     login_code: loginCode || ''
-  }, { showLoading: true, loadingTitle: '验证中...' }).then((data) => {
+  }, { ...PTH_OPTS, showLoading: true, loadingTitle: '验证中...' }).then((data) => {
     if (data && data.session_token) setSession(data.session_token);
     return data;
   });
@@ -83,7 +92,7 @@ function authSms(phone, code, loginCode) {
 // ------------------------------------------------------------------
 
 function getIdentityOptions() {
-  return http.get('/pth/identity_options', {}, { showLoading: false });
+  return http.get('/pth/identity_options', {}, { ...PTH_OPTS, showLoading: false });
 }
 
 // ------------------------------------------------------------------
@@ -218,6 +227,7 @@ module.exports = {
   getSession,
   setSession,
   clearSession,
+  logout,
   authQuick,
   sendSmsCode,
   authSms,

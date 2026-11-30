@@ -264,6 +264,11 @@ function _bindRetry({ config, fullUrl, onRetry, resolve, reject }) {
         reject: (err) => {
           // 只对 401 重试一次
           if (err && err.errorType === 'AUTH' && !retried) {
+            // pth 等独立认证业务：不碰全局 token，也不跳登录页，直接交给调用方
+            if (config.skipAuthRedirect) {
+              rej(_error('登录已过期，请重新登录', 'AUTH'));
+              return;
+            }
             retried = true;
             auth.refreshAccessToken()
               .then((newToken) => onRetry(newToken, res, rej))
@@ -327,6 +332,9 @@ function _doUpload({ config, fullUrl, token, onRetry, resolve, reject }) {
     success: (res) => {
       if (config.showLoading) _hideLoading();
       if (res.statusCode === 401) {
+        if (config.skipAuthRedirect) {
+          return reject(_error('登录已过期，请重新登录', 'AUTH', { response: res.data }));
+        }
         // 走重试
         return auth.refreshAccessToken()
           .then((newToken) => onRetry(newToken))

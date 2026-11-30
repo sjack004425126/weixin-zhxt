@@ -983,3 +983,61 @@ page {
   align-items: center;
   margin-right: 6rpx;
 }
+
+/* ==========================================================================
+   17. 退出登录
+   ========================================================================== */
+
+.logout-btn {
+  display: flex;
+  align-items: center;
+  gap: 6rpx;
+  padding: 10rpx 14rpx;
+  margin: -10rpx -8rpx -10rpx 0;
+  border-radius: 999rpx;
+  font-size: 24rpx;
+  color: #64748B;
+  background: #F1F5F9;
+}
+
+.logout-link {
+  margin-top: 28rpx;
+  padding: 16rpx;
+  text-align: center;
+  font-size: 24rpx;
+  color: #94A3B8;
+  text-decoration: underline;
+}
+
+/* ==========================================================================
+   18. 已退款提示（回到表单时）
+   ========================================================================== */
+
+.refund-notice {
+  display: flex;
+  align-items: flex-start;
+  gap: 16rpx;
+  padding: 24rpx 28rpx;
+  margin-bottom: 20rpx;
+  border: 2rpx solid #FDE68A;
+  border-radius: var(--radius-card);
+  background: #FFFBEB;
+}
+
+.refund-notice-body {
+  flex: 1;
+}
+
+.refund-notice-title {
+  font-size: 27rpx;
+  font-weight: 600;
+  color: #92400E;
+  line-height: 1.4;
+}
+
+.refund-notice-desc {
+  margin-top: 6rpx;
+  font-size: 23rpx;
+  color: #A16207;
+  line-height: 1.6;
+}

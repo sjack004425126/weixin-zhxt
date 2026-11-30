@@ -159,6 +159,10 @@
             <text>身份已核验</text>
           </view>
         </view>
+        <view class="logout-btn" bindtap="onLogout">
+          <van-icon name="logout" size="26rpx" color="#64748B" />
+          <text>退出</text>
+        </view>
       </view>
 
       <view class="info-row" wx:if="{{person.org_name}}">
@@ -173,6 +177,15 @@
       <view class="link-text link-text--left" bindtap="onReportNotSelf">
         <view class="link-text-icon"><van-icon name="warning-o" size="26rpx" color="#2563EB" /></view>
         <text>信息不是我本人？</text>
+      </view>
+    </view>
+
+    <!-- 已退款提示：原缴费单已退款，可重新缴费 -->
+    <view class="refund-notice" wx:if="{{refunded}}">
+      <van-icon name="info-o" size="32rpx" color="#92400E" />
+      <view class="refund-notice-body">
+        <view class="refund-notice-title">原缴费已退款</view>
+        <view class="refund-notice-desc">之前的缴费单已退款，请重新选择身份并完成缴费</view>
       </view>
     </view>
 
@@ -381,6 +394,8 @@
           <text class="tip-box-text">全部流程已完成，请留意学校通知</text>
         </view>
       </block>
+
+      <view class="logout-link" bindtap="onLogout">退出登录</view>
     </view>
 
     <!-- 联系学校 -->

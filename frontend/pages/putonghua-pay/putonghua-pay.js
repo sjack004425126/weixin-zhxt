@@ -50,6 +50,7 @@ createPage({
     personInitial: '',       // 姓名首字（头像占位）
     order: null,
     orderStatus: '',
+    refunded: false,         // 有退款历史单 → 表单顶部提示
     history: [],
     servicePhone: '',
 
@@ -78,6 +79,40 @@ createPage({
       title: '普通话考试在线缴费',
       path: '/pages/putonghua-pay/putonghua-pay'
     };
+  },
+
+  // ============================================================
+  // 退出登录
+  // ============================================================
+
+  onLogout() {
+    wx.showModal({
+      title: '退出登录',
+      content: '退出后需要重新验证手机号，确定退出吗？',
+      confirmText: '退出',
+      confirmColor: '#2563EB',
+      success: (res) => {
+        if (!res.confirm) return;
+        pth.logout();
+        if (this._timer) { clearInterval(this._timer); this._timer = null; }
+        this.setData({
+          view: V_AUTH,
+          order: null,
+          orderStatus: '',
+          refunded: false,
+          history: [],
+          person: null,
+          personInitial: '',
+          materials: [],
+          selectedIdType: '',
+          identityOptions: [],
+          phone: '',
+          smsCode: '',
+          smsCountdown: 0
+        });
+        wx.showToast({ title: '已退出', icon: 'success' });
+      }
+    });
   },
 
   // ============================================================
@@ -194,6 +229,7 @@ createPage({
       person: data.person || null,
       personInitial: this._initialOf(data.person),
       selectedIdType: data.default_id_type || '',
+      refunded: false,
       view: V_FORM
     });
     this.showSuccess('认证成功');
@@ -304,19 +340,24 @@ createPage({
     try {
       const data = await pth.getMyOrder();
       const order = (data && data.order) || null;
+      const history = (data && data.history) || [];
+      // 退款单不计入有效单，但要给用户明确反馈「已退款，可重新缴费」
+      const refunded = !order && history.some(h => h.refunded || h.refund_status > 0);
       this.setData({
         order,
-        history: (data && data.history) || [],
+        history,
+        refunded,
         person: (data && data.person) || this.data.person,
         personInitial: this._initialOf((data && data.person) || this.data.person),
         servicePhone: (data && data.service_phone) || this.data.servicePhone,
         orderStatus: this._deriveStatus(order)
       });
 
+      // 身份选项与是否有单据无关：退款后回到表单也必须能选身份、能提交
+      this._loadIdentityOptions();
+
       if (order) {
         this.setData({ view: V_ORDER });
-        // 有单据时同步一次身份选项（金额以单据为准）
-        this._loadIdentityOptions();
 
         // 历史遗留：已支付但缺微信订单号（管理端会无法退款）→ 主动修复
         if (order.pay_status === 1 && !order.trade_no) {
@@ -327,8 +368,9 @@ createPage({
           }).catch(() => {});
         }
       } else if (silent) {
-        // 有 session 但没单据 → 回到表单
+        // 有 session 但没有效单 → 回到表单（可能是退款后重交）
         this.setData({ view: V_FORM });
+        if (refunded) this.showInfo('原缴费已退款，可重新选择身份缴费');
       }
     } catch (err) {
       const msg = err.message || '';
