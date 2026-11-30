@@ -435,6 +435,7 @@ def get_fee_options(db: Session) -> List[Dict[str, Any]]:
             "need_material": r.need_material,
             "is_default": r.is_default,
             "sort_order": r.sort_order,
+            "remark": r.remark or "",
         }
         for r in rows
     ]

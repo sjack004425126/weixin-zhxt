@@ -206,7 +206,7 @@
         >
           <view class="id-item-left">
             <view class="id-item-label">{{item.label}}</view>
-            <view class="id-item-desc" wx:if="{{item.need_material}}">需上传认证材料</view>
+            <view class="id-item-desc" wx:if="{{item.remark}}">{{item.remark}}</view>
           </view>
           <view class="id-item-right">
             <text class="id-item-amount">¥{{item.amount_yuan}}</text>
