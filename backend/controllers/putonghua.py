@@ -596,6 +596,8 @@ async def query_order_status(
         return _err("缴费单不存在")
 
     if order.o_status == 0:
+        # 未支付单按最新收费标准同步金额（费用配置可能已被管理员改动）
+        pth.sync_unpaid_order_amount(db, order)
         try:
             wx_pay = WxPayUtil()
             result = wx_pay.query_order(order.o_order_no)
@@ -632,6 +634,9 @@ async def get_my_order(
     person_id = session.get("person_id")
 
     active = pth.get_active_order(db, batch_id, person_id)
+
+    # 未支付单按最新收费标准同步金额（已支付单保持历史金额不变）
+    pth.sync_unpaid_order_amount(db, active)
 
     # 历史单（含已退款/已关闭），按时间倒序
     history = (

@@ -547,6 +547,59 @@ def can_resubmit(order: Optional[PthPayinfo]) -> bool:
     return bool(order) and (order.o_audit_status or 0) == 2
 
 
+def sync_unpaid_order_amount(db: Session, order: Optional[PthPayinfo]) -> bool:
+    """未支付订单按最新收费标准同步金额。
+
+    背景：o_money 是下单时的金额快照。管理员改了 pth_fee_config 之后，
+    之前生成的未支付单仍是旧价，用户会按旧价付款。
+
+    只处理「未支付」单（o_status=0 且未退款未关闭未删除），因为已支付单
+    的金额必须与微信支付流水一致，不能随配置变动。
+
+    同步范围：o_money（金额）+ o_id_type_label（身份名）+ o_body（商品描述），
+    保证发起支付时描述里的金额口径也一致。
+
+    返回是否发生了变更。
+    """
+    if not order:
+        return False
+    if (order.o_status or 0) != 0:          # 已支付
+        return False
+    if (order.o_tk_status or 0) != 0:       # 已退款
+        return False
+    if (order.o_close or 0) != 0 or (order.o_delete or 0) != 0:
+        return False
+
+    fee = get_fee_option(db, order.o_id_type or "")
+    if not fee:
+        # 身份已停用/配置被删：保留原金额，不擅自改成 0
+        return False
+
+    old_money = order.o_money or 0
+    money_changed = old_money != fee.amount_fen
+    label_changed = (order.o_id_type_label or "") != fee.label
+    if money_changed:
+        order.o_money = fee.amount_fen
+    if label_changed:
+        order.o_id_type_label = fee.label
+
+    # 商品描述带身份名，费用/身份名改了要重算（build_order_body 需要 person，
+    # 这里没传就用 person_id 查一次；查不到就跳过，避免把描述清空）
+    if money_changed or label_changed:
+        person = db.query(PthPerson).filter(PthPerson.id == order.o_person_id).first()
+        batch = None
+        if person:
+            batch = db.query(PthBatch).filter(PthBatch.id == order.o_pc).first()
+            order.o_body = build_order_body(person, fee.label, batch)
+        db.flush()
+        if money_changed:
+            logger.info(
+                "[pth] 未支付单按最新收费标准同步金额 order_no=%s %s分 -> %s分",
+                order.o_order_no, old_money, fee.amount_fen,
+            )
+    return money_changed or label_changed
+
+
 __all__ = [
     "ORDER_NO_PREFIX",
     "SESSION_TTL_SECONDS",
@@ -581,4 +634,5 @@ __all__ = [
     "serialize_materials",
     "serialize_order",
     "can_resubmit",
+    "sync_unpaid_order_amount",
 ]
