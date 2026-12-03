@@ -31,6 +31,7 @@ from models.putonghua_models import (
     PthMaterial,
     PthPayinfo,
     PthPerson,
+    PthTeacher,
 )
 
 logger = logging.getLogger(__name__)
@@ -69,9 +70,13 @@ SMS_COOLDOWN_SECONDS = 60
 # 认证材料最大张数
 MAX_MATERIAL_COUNT = 6
 
-# 学校普通话业务负责人电话（王老师）—— 用户信息有误时拨打
-SERVICE_PHONE = "17608557500"
-SERVICE_PHONE_NAME = "王老师"
+# ---- 联系老师（业务教师）----
+# 联系人现在由管理端维护在 pth_teacher 表里（小程序端只读启用中的）。
+# 下面的常量仅作为「数据库里没配 / 查询失败」时的兜底，避免小程序页面空白。
+FALLBACK_SERVICE_PHONE = "17608557500"
+FALLBACK_SERVICE_PHONE_NAME = "王老师"
+# 业务类型编码：普通话考试报名
+BIZ_TYPE_EXAM = "teacher_exam"
 
 # 身份编码（与 pth_fee_config.code 一致）
 ID_TYPE_MIDDLE_SCHOOL = "middle_school"
@@ -83,6 +88,29 @@ ID_TYPE_OTHER = "other"
 # ============================================================
 # 工具
 # ============================================================
+
+def get_service_teacher(db: Session, biz_type: str = BIZ_TYPE_EXAM) -> Dict[str, str]:
+    """取「联系老师」信息（姓名 + 电话）。
+
+    从 pth_teacher 读取启用中的记录（管理端维护）。
+    查不到或查询出错时返回兜底常量，保证小程序端有号码可显示。
+
+    返回 {"name": 姓名, "phone": 电话}
+    """
+    try:
+        row = db.query(PthTeacher).filter(
+            PthTeacher.biz_type == biz_type,
+            PthTeacher.is_active == 1,
+        ).order_by(
+            PthTeacher.sort_order.asc(),
+            PthTeacher.id.asc(),
+        ).first()
+        if row and row.phone:
+            return {"name": row.name or FALLBACK_SERVICE_PHONE_NAME,
+                    "phone": row.phone}
+    except Exception as e:
+        logger.error("读取联系老师失败，使用兜底号码: %s", e)
+    return {"name": FALLBACK_SERVICE_PHONE_NAME, "phone": FALLBACK_SERVICE_PHONE}
 
 def parse_wechat_paytime(value: Any) -> Optional[datetime]:
     """解析微信返回的 success_time 为 datetime。
@@ -716,7 +744,9 @@ __all__ = [
     "ORDER_NO_PREFIX",
     "SESSION_TTL_SECONDS",
     "MAX_MATERIAL_COUNT",
-    "SERVICE_PHONE",
+    "FALLBACK_SERVICE_PHONE",
+    "FALLBACK_SERVICE_PHONE_NAME",
+    "BIZ_TYPE_EXAM",
     "ID_TYPE_MIDDLE_SCHOOL",
     "ID_TYPE_COLLEGE",
     "ID_TYPE_TEACHER",
@@ -729,6 +759,7 @@ __all__ = [
     "generate_batch_no",
     "get_active_batch",
     "get_batch_by_id",
+    "get_service_teacher",
     "match_person",
     "create_session",
     "read_session",

@@ -21,7 +21,7 @@ from models import putonghua_models as m  # noqa: E402
 
 TABLES = [
     m.PthBatch, m.PthPerson, m.PthPayinfo,
-    m.PthMaterial, m.PthFeeConfig, m.PthReport,
+    m.PthMaterial, m.PthFeeConfig, m.PthTeacher,
 ]
 
 

@@ -28,7 +28,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
 from init.dependencies import DatabaseDep, RedisDep
-from models.putonghua_models import PthBatch, PthPayinfo, PthPerson, PthReport
+from models.putonghua_models import PthBatch, PthPayinfo, PthPerson
 from services import putonghua_service as pth
 from services.minio_service import (
     PTH_MATERIAL_EXTS,
@@ -182,9 +182,10 @@ def _build_auth_payload(
 
     person = pth.match_person(db, batch, phone)
     if not person:
+        teacher = pth.get_service_teacher(db)
         return {
             "matched": False,
-            "msg": f"未查询到您的普通话考试报名记录，请联系学校确认（电话 {pth.SERVICE_PHONE}）",
+            "msg": f"未查询到您的普通话考试报名记录，请联系学校确认（电话 {teacher['phone']}）",
         }
 
     payload = {
@@ -200,6 +201,7 @@ def _build_auth_payload(
     token = pth.create_session(redis_client, payload)
 
     fee = pth.resolve_person_fee(db, person)
+    teacher = pth.get_service_teacher(db)
 
     return {
         "matched": True,
@@ -208,8 +210,8 @@ def _build_auth_payload(
         "person": _serialize_person(person, batch),
         "fee": fee,
         "arrive_time": person.arrive_time or "",
-        "service_phone": pth.SERVICE_PHONE,
-        "service_phone_name": pth.SERVICE_PHONE_NAME,
+        "service_phone": teacher["phone"],
+        "service_phone_name": teacher["name"],
     }
 
 
@@ -288,7 +290,8 @@ async def auth_sms_send(
     person = pth.match_person(db, batch, phone)
     if not person:
         logger.info("[pth] 短信验证码请求：手机号不在名单内 phone=%s", pth.mask_phone(phone))
-        return _err(f"未查询到您的普通话考试报名记录，请联系学校确认（电话 {pth.SERVICE_PHONE}）")
+        teacher = pth.get_service_teacher(db)
+        return _err(f"未查询到您的普通话考试报名记录，请联系学校确认（电话 {teacher['phone']}）")
 
     ok, msg = pth.send_sms_code(redis_client, phone)
     if not ok:
@@ -692,6 +695,7 @@ async def get_my_order(
     person = db.query(PthPerson).filter_by(id=person_id).first()
     batch = db.query(PthBatch).filter_by(id=batch_id).first()
     fee = pth.resolve_person_fee(db, person)
+    teacher = pth.get_service_teacher(db)
 
     return _ok({
         "order": order_info,
@@ -701,8 +705,8 @@ async def get_my_order(
         "person": _serialize_person(person, batch) if person else {},
         "fee": fee,
         "arrive_time": (person.arrive_time if person else "") or "",
-        "service_phone": pth.SERVICE_PHONE,
-        "service_phone_name": pth.SERVICE_PHONE_NAME,
+        "service_phone": teacher["phone"],
+        "service_phone_name": teacher["name"],
     })
 
 
@@ -811,7 +815,7 @@ async def resubmit_order(
 
 
 # ============================================================
-# 10) 「不是本人」申诉
+# 10) 「不是本人」→ 返回联系老师
 # ============================================================
 
 @router.post("/report/not_self")
@@ -821,30 +825,22 @@ async def report_not_self(
     db: Session = DatabaseDep,
     redis_client=RedisDep,
 ):
-    """记录一条「不是本人」申诉，并返回学校联系电话。
+    """「不是本人」：返回联系老师的电话，让用户直接拨打核实。
 
     前端拿到返回后调 wx.makePhoneCall 拨打该号码。
-    """
-    session = _require_session(redis_client, x_pth_session)
 
-    try:
-        db.add(PthReport(
-            o_pc=session.get("o_pc"),
-            phone=session.get("phone"),
-            name=session.get("name"),
-            reason=(payload.reason or "").strip()[:500],
-            handled=0,
-        ))
-        db.flush()
-        logger.info("[pth] 收到「不是本人」申诉 phone=%s", pth.mask_phone(session.get("phone")))
-    except Exception as e:
-        db.rollback()
-        logger.error("[pth] 记录申诉失败: %s", e)
+    注：2026.12.03 起不再落 pth_report 申诉记录
+    （管理端「申诉管理」页面已下线，改为「业务教师管理」统一维护联系人）。
+    """
+    _require_session(redis_client, x_pth_session)
+
+    teacher = pth.get_service_teacher(db)
+    logger.info("[pth] 用户反馈「不是本人」，返回联系老师 %s", teacher["name"])
 
     return _ok({
-        "service_phone": pth.SERVICE_PHONE,
-        "service_name": pth.SERVICE_PHONE_NAME,
-    }, "已记录您的反馈，请联系学校核实")
+        "service_phone": teacher["phone"],
+        "service_name": teacher["name"],
+    }, "请联系老师核实")
 
 
 __all__ = ["router"]

@@ -320,7 +320,7 @@ def main():
     check("submit_count 累加", d.get("submit_count", 0) >= 2, str(d.get("submit_count")))
     check("金额仍按名单身份", d.get("amount_fen") == expect_fen, str(d.get("amount_fen")))
 
-    # ---------- 11. 不是本人申诉 ----------
+    # ---------- 11. 不是本人 → 返回联系老师 ----------
     section("11. POST /pth/report/not_self")
     sc, body = api("POST", "/pth/report/not_self", headers=headers,
                    json={"reason": "名单信息与本人不符"})
@@ -332,11 +332,6 @@ def main():
     check("返回联系人 王老师",
           (body.get("data") or {}).get("service_name") == "王老师",
           str(body.get("data")))
-
-    with db_manager.get_db_session() as db:
-        rc = db.execute(text("SELECT COUNT(*) FROM pth_report WHERE phone=:p"),
-                        {"p": phone}).scalar()
-    check("申诉已落库", rc >= 1, f"got {rc}")
 
     # ---------- 12. 预支付：无 openid 时应报错而不是崩 ----------
     section("12. POST /pth/order/prepay —— 无有效 openid 时的表现")

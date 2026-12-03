@@ -21,7 +21,7 @@ from sqlalchemy import text  # noqa: E402
 
 from init.database_optimized import db_manager  # noqa: E402
 from models.putonghua_models import (  # noqa: E402
-    PthBatch, PthFeeConfig, PthMaterial, PthPayinfo, PthPerson, PthReport,
+    PthBatch, PthFeeConfig, PthMaterial, PthPayinfo, PthPerson, PthTeacher,
 )
 from services.putonghua_service import generate_order_no  # noqa: E402
 
@@ -136,10 +136,9 @@ def clean():
         n = db.execute(text("DELETE FROM pth_material")).rowcount
         n2 = db.execute(text("DELETE FROM pth_payinfo")).rowcount
         n3 = db.execute(text("DELETE FROM pth_person")).rowcount
-        n4 = db.execute(text("DELETE FROM pth_report")).rowcount
         n5 = db.execute(text("DELETE FROM pth_batch")).rowcount
         db.flush()
-        print(f"[clean] material={n} payinfo={n2} person={n3} report={n4} batch={n5}")
+        print(f"[clean] material={n} payinfo={n2} person={n3} batch={n5}")
 
 
 def show():

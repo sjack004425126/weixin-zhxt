@@ -12,7 +12,7 @@ pth_person      参加普通话人员名单（Excel 导入）
 pth_payinfo     缴费单（业务 + 微信支付流水合并，参照 wxxs_payinfo 的 o_ 字段风格）
 pth_material    认证材料（只存 MinIO 纯 key，不含桶名）
 pth_fee_config  身份与收费标准
-pth_report      「不是本人」申诉记录
+pth_teacher     业务教师（联系老师：姓名/电话/业务类型，小程序端展示）
 
 设计要点
 --------
@@ -250,27 +250,35 @@ class PthFeeConfig(Base):
         return f'<PthFeeConfig {self.code}={self.amount_fen}>'
 
 
-class PthReport(Base):
-    """普通话缴费「不是本人」申诉记录
+class PthTeacher(Base):
+    """普通话考试业务教师（联系老师）
 
-    用户在匹配到名单后点「不是本人」时落一条，便于管理端核对名单纠错。
+    与管理端 zhxt 的 putonghua_models.py 保持一致（两个项目共用同一个 OA 库）。
+
+    管理员在管理端维护，小程序端拉启用中的展示给用户：
+    用户报名信息有误时可直接拨打对应老师的电话。
     """
-    __tablename__ = 'pth_report'
-    __table_args__ = {'implicit_returning': False}
+    __tablename__ = 'pth_teacher'
+    __table_args__ = (
+        Index('ix_pth_teacher_active_sort', 'is_active', 'sort_order'),
+        {'implicit_returning': False},
+    )
 
     id = Column(Integer, primary_key=True, autoincrement=True, comment='主键ID')
-    o_pc = Column(Integer, nullable=True, index=True, comment='批次id')
-    phone = Column(String(20), nullable=True, index=True, comment='认证手机号')
-    name = Column(String(50), nullable=True, comment='匹配到的姓名')
-    reason = Column(String(500), nullable=True, comment='申诉原因')
-    note = Column(String(500), nullable=True, comment='备注')
-    handled = Column(Integer, nullable=False, default=0, index=True, comment='0=未处理 1=已处理')
-    handled_by = Column(String(50), nullable=True, comment='处理人')
-    handled_at = Column(DateTime, nullable=True, comment='处理时间')
+    name = Column(String(50), nullable=False, comment='教师姓名，如 王老师')
+    phone = Column(String(20), nullable=False, index=True, comment='联系电话（手机号）')
+    biz_type = Column(String(50), nullable=False, default='teacher_exam', index=True,
+                      comment='业务类型编码：teacher_exam/teacher_score/teacher_other')
+    biz_label = Column(String(50), nullable=True, comment='业务类型中文名（展示用）')
+    remark = Column(String(500), nullable=True, comment='备注')
+    sort_order = Column(Integer, nullable=False, default=0, comment='排序号（小的靠前）')
+    is_active = Column(Integer, nullable=False, default=1, index=True, comment='是否启用：1=启用 0=停用')
     created_at = Column(DateTime, nullable=False, default=datetime.now, comment='创建时间')
+    updated_at = Column(DateTime, nullable=False, default=datetime.now, onupdate=datetime.now,
+                        comment='更新时间')
 
     def __repr__(self):
-        return f'<PthReport {self.phone} handled={self.handled}>'
+        return f'<PthTeacher {self.name}-{self.phone}-{self.biz_type}>'
 
 
 __all__ = [
@@ -279,5 +287,5 @@ __all__ = [
     'PthPayinfo',
     'PthMaterial',
     'PthFeeConfig',
-    'PthReport',
+    'PthTeacher',
 ]
