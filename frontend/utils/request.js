@@ -29,7 +29,7 @@ const ENV_CONFIG = {
   production: 'https://m.qdndd.com.cn'
 };
 // const getCurrentEnv = () => 'development';
-const getCurrentEnv = () => 'production';
+const getCurrentEnv = () => 'development';
 const BASE_URL = ENV_CONFIG[getCurrentEnv()];
 auth.setRequestBaseUrl(BASE_URL);
 

@@ -28,7 +28,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
 from init.dependencies import DatabaseDep, RedisDep
-from models.putonghua_models import PthPayinfo, PthPerson, PthReport
+from models.putonghua_models import PthBatch, PthPayinfo, PthPerson, PthReport
 from services import putonghua_service as pth
 from services.minio_service import (
     PTH_MATERIAL_EXTS,
@@ -80,8 +80,13 @@ class VerifySmsRequest(BaseModel):
 
 
 class CreateOrderRequest(BaseModel):
-    id_type: str = Field(..., description="身份编码：middle_school/college/teacher/other")
-    material_keys: List[str] = Field(default_factory=list, description="材料 MinIO key 列表")
+    """创建缴费单。
+
+    2026.12.03 起身份与金额由后端按名单判定，前端无需提交 id_type / material_keys。
+    保留这两个字段只为兼容旧版小程序客户端。
+    """
+    id_type: str = Field(default="", description="（已废弃）身份编码，后端按名单判定")
+    material_keys: List[str] = Field(default_factory=list, description="（已废弃）材料 key 列表")
 
 
 class PrepayRequest(BaseModel):
@@ -90,8 +95,8 @@ class PrepayRequest(BaseModel):
 
 
 class ResubmitRequest(BaseModel):
-    id_type: str = Field(..., description="身份编码")
-    material_keys: List[str] = Field(default_factory=list, description="材料 MinIO key 列表")
+    id_type: str = Field(default="", description="（已废弃）身份编码")
+    material_keys: List[str] = Field(default_factory=list, description="（已废弃）材料 key 列表")
 
 
 class NotSelfRequest(BaseModel):
@@ -194,21 +199,41 @@ def _build_auth_payload(
     }
     token = pth.create_session(redis_client, payload)
 
+    fee = pth.resolve_person_fee(db, person)
+
     return {
         "matched": True,
         "session_token": token,
         "expires_in": pth.SESSION_TTL_SECONDS,
-        "person": {
-            "name": person.name or "",
-            "phone_masked": pth.mask_phone(phone),
-            "id_card_masked": pth.mask_id_card(person.id_card),
-            "org_name": person.org_name or "",
-            "gender": person.gender or "",
-            "batch_id": batch.id,
-            "batch_no": batch.batch_no,
-            "batch_name": batch.batch_name or "",
-        },
-        "default_id_type": pth.resolve_default_id_type(db, person),
+        "person": _serialize_person(person, batch),
+        "fee": fee,
+        "arrive_time": person.arrive_time or "",
+        "service_phone": pth.SERVICE_PHONE,
+        "service_phone_name": pth.SERVICE_PHONE_NAME,
+    }
+
+
+def _serialize_person(person: PthPerson, batch: Optional[PthBatch]) -> Dict[str, Any]:
+    """人员基本信息 → 前端友好结构（供页面展示，不用再让用户自选身份）。"""
+    return {
+        "id": person.id,
+        "name": person.name or "",
+        "phone_masked": pth.mask_phone(person.phone),
+        "id_card_masked": pth.mask_id_card(person.id_card),
+        "gender": person.gender or "",
+        "exam_no": person.exam_no or "",
+        "arrive_time": person.arrive_time or "",
+        "occupation": person.occupation or "",
+        "work_unit": person.work_unit or "",
+        "nation": person.nation or "",
+        "student_no": person.student_no or "",
+        "department": person.department or "",
+        "class_name": person.class_name or "",
+        "org_name": person.org_name or "",
+        "id_type": person.id_type or "",
+        "batch_id": batch.id if batch else 0,
+        "batch_no": batch.batch_no if batch else "",
+        "batch_name": (batch.batch_name if batch else "") or "",
     }
 
 
@@ -300,20 +325,37 @@ async def auth_sms_verify(
 # ============================================================
 
 @router.get("/identity_options")
-async def get_identity_options(db: Session = DatabaseDep):
+async def get_identity_options(
+    x_pth_session: Optional[str] = Header(None, alias="X-Pth-Session"),
+    db: Session = DatabaseDep,
+    redis_client=RedisDep,
+):
     """取身份与收费标准列表（前端不写死金额）。
 
-    需要认证时带上 X-Pth-Session，会把该人员的默认身份（Excel 预填）一并返回。
+    2026.12.03 起用户不再自选身份，这里主要用于展示收费标准；
+    带 X-Pth-Session 时额外返回该人员**已判定**的身份与金额（my_fee）。
     """
     options = pth.get_fee_options(db)
-    return _ok({
+    result = {
         "options": options,
         "default_code": next(
             (o["code"] for o in options if o["is_default"]),
             pth.ID_TYPE_OTHER,
         ),
         "max_material_count": pth.MAX_MATERIAL_COUNT,
-    })
+    }
+
+    # 已认证 → 附带本人应缴费用
+    if x_pth_session:
+        try:
+            session = pth.read_session(redis_client, x_pth_session)
+        except Exception:
+            session = None
+        if session:
+            person = db.query(PthPerson).filter_by(id=session.get("person_id")).first()
+            result["my_fee"] = pth.resolve_person_fee(db, person)
+
+    return _ok(result)
 
 
 # ============================================================
@@ -384,41 +426,25 @@ def _apply_order_payload(
     db: Session,
     order: PthPayinfo,
     session: Dict[str, Any],
-    id_type: str,
-    material_keys: List[str],
     batch: PthBatch,
     person: PthPerson,
 ) -> Dict[str, Any]:
-    """把「身份 + 材料」应用到缴费单上（新建或更新都走这里）。
+    """把「名单身份 + 应缴费用」应用到缴费单上（新建或更新都走这里）。
+
+    2026.12.03 起身份**不再由用户选择**：以名单里管理端判定的
+    ``pth_person.id_type`` 为准，金额取 ``pth_fee_config``。
 
     返回 ``{"order":..., "fee":...}``。
     """
-    fee = pth.get_fee_option(db, id_type)
-    if not fee:
-        raise ValueError("所选身份无效，请重新选择")
+    fee_opt = pth.resolve_person_fee(db, person)
+    if not fee_opt:
+        raise ValueError("收费标准未配置，请联系学校")
 
-    keys = [k for k in (material_keys or []) if k]
-
-    # 需要材料的身份必须上传
-    if fee.need_material and not keys:
-        raise ValueError(f"选择「{fee.label}」需要上传认证材料")
-
-    # 材料归档
-    submit_round = (order.o_submit_count or 1)
-    count = pth.archive_materials(
-        db,
-        pay_id=order.o_id,
-        batch_id=batch.id,
-        person_id=person.id,
-        material_keys=keys,
-        submit_round=submit_round,
-    )
-
-    order.o_id_type = fee.code
-    order.o_id_type_label = fee.label
-    order.o_money = fee.amount_fen
-    order.o_body = pth.build_order_body(person, fee.label, batch)
-    order.o_material_count = count
+    order.o_id_type = fee_opt["code"]
+    order.o_id_type_label = fee_opt["label"]
+    order.o_money = fee_opt["amount_fen"]
+    order.o_body = pth.build_order_body(person, fee_opt["label"], batch)
+    order.o_material_count = 0
     order.o_name = person.name or ""
     order.o_id_card = person.id_card or ""
     order.o_phone = session.get("phone") or ""
@@ -426,7 +452,7 @@ def _apply_order_payload(
         order.o_openid = session.get("openid")
 
     db.flush()
-    return {"order": order, "fee": fee}
+    return {"order": order, "fee": fee_opt}
 
 
 @router.post("/order/create")
@@ -437,6 +463,9 @@ async def create_order(
     redis_client=RedisDep,
 ):
     """创建（或更新）缴费单。
+
+    身份与金额由**后端按名单判定**（见 `_apply_order_payload`），
+    前端不再提交 id_type / material_keys。
 
     - 同批次同人员已有「有效单」→ 原地更新（换新 o_order_no，规避微信 OUT_TRADE_NO_USED）
     - 没有有效单 → 新建
@@ -455,7 +484,7 @@ async def create_order(
 
     try:
         if order:
-            # 已有有效单：改身份/改材料 → 换新单号（旧的未支付单作废）
+            # 已有有效单：改单号（旧的未支付单作废），金额按最新收费标准重算
             old_order_no = order.o_order_no
             order.o_order_no = pth.generate_unique_order_no(db)
             order.o_close = 0
@@ -469,8 +498,7 @@ async def create_order(
             db.flush()
             logger.info("[pth] 更新缴费单 %s → %s", old_order_no, order.o_order_no)
 
-            applied = _apply_order_payload(
-                db, order, session, payload.id_type, payload.material_keys, batch, person)
+            applied = _apply_order_payload(db, order, session, batch, person)
         else:
             order = PthPayinfo(
                 o_order_no=pth.generate_unique_order_no(db),
@@ -491,8 +519,7 @@ async def create_order(
             db.add(order)
             db.flush()
 
-            applied = _apply_order_payload(
-                db, order, session, payload.id_type, payload.material_keys, batch, person)
+            applied = _apply_order_payload(db, order, session, batch, person)
     except ValueError as e:
         db.rollback()
         return _err(str(e))
@@ -508,10 +535,8 @@ async def create_order(
         "order_no": order.o_order_no,
         "amount_fen": order.o_money,
         "amount_yuan": round(order.o_money / 100, 2),
-        "id_type": fee.code,
-        "id_type_label": fee.label,
-        "need_material": bool(fee.need_material),
-        "material_count": order.o_material_count,
+        "id_type": fee["code"],
+        "id_type_label": fee["label"],
         "submit_count": order.o_submit_count,
         "order": pth.serialize_order(order),
     }, "缴费单已生成")
@@ -664,21 +689,20 @@ async def get_my_order(
     order_info = pth.serialize_order(active)
     materials = pth.serialize_materials(db, active.o_id) if active else []
 
+    person = db.query(PthPerson).filter_by(id=person_id).first()
+    batch = db.query(PthBatch).filter_by(id=batch_id).first()
+    fee = pth.resolve_person_fee(db, person)
+
     return _ok({
         "order": order_info,
         "materials": materials,
         "has_order": active is not None,
         "history": [pth.serialize_order(o) for o in history],
-        "person": {
-            "name": session.get("name", ""),
-            "phone_masked": pth.mask_phone(session.get("phone")),
-            "org_name": session.get("org_name", ""),
-        },
-        "default_id_type": pth.resolve_default_id_type(
-            db,
-            db.query(PthPerson).filter_by(id=person_id).first(),
-        ),
+        "person": _serialize_person(person, batch) if person else {},
+        "fee": fee,
+        "arrive_time": (person.arrive_time if person else "") or "",
         "service_phone": pth.SERVICE_PHONE,
+        "service_phone_name": pth.SERVICE_PHONE_NAME,
     })
 
 
@@ -693,12 +717,15 @@ async def resubmit_order(
     db: Session = DatabaseDep,
     redis_client=RedisDep,
 ):
-    """被驳回后重新提交。
+    """重新生成缴费单（退款后重新缴费场景）。
+
+    2026.12.03 起取消「材料审核 / 驳回重提」流程，本接口仅用于
+    **已退款的单子需要重新缴费**时再生成一张新单。
 
     规则：
-    - 必须存在被驳回的单（o_audit_status=2）
+    - 必须存在已退款的单（o_tk_status>0）
     - 新建一条**新的**缴费单（新 o_order_no，因为旧单已被微信占用）
-    - 旧单保持 o_close=0，靠 o_tk_status>0 豁免唯一索引；管理端列表仍能看到历史
+    - 身份与金额仍由后端按名单判定
     """
     session = _require_session(redis_client, x_pth_session)
 
@@ -710,18 +737,18 @@ async def resubmit_order(
     if not person:
         return _err("人员信息已失效，请重新认证")
 
-    rejected = (
+    refunded = (
         db.query(PthPayinfo)
         .filter(
             PthPayinfo.o_pc == batch.id,
             PthPayinfo.o_person_id == person.id,
-            PthPayinfo.o_audit_status == 2,
+            PthPayinfo.o_tk_status > 0,
         )
         .order_by(PthPayinfo.o_id.desc())
         .first()
     )
-    if not rejected:
-        return _err("当前没有需要重新提交的报名信息")
+    if not refunded:
+        return _err("当前没有需要重新缴费的记录")
 
     # 已有有效单（未退款）→ 直接更新它，不新建
     active = pth.get_active_order(db, batch.id, person.id)
@@ -736,9 +763,8 @@ async def resubmit_order(
             active.o_audit_remark = None
             active.o_submit_count = (active.o_submit_count or 1) + 1
             db.flush()
-            logger.info("[pth] 重新提交（更新有效单）%s → %s", old_no, active.o_order_no)
-            applied = _apply_order_payload(
-                db, active, session, payload.id_type, payload.material_keys, batch, person)
+            logger.info("[pth] 重新缴费（更新有效单）%s → %s", old_no, active.o_order_no)
+            applied = _apply_order_payload(db, active, session, batch, person)
             order = applied["order"]
         else:
             # 旧单已退款 → 新建一条
@@ -753,7 +779,7 @@ async def resubmit_order(
                 o_paytype="weixin",
                 o_type=5,
                 o_money=0,
-                o_submit_count=(rejected.o_submit_count or 1) + 1,
+                o_submit_count=(refunded.o_submit_count or 1) + 1,
                 o_audit_status=0,
                 o_material_count=0,
                 o_addtime=pth.datetime.now(),
@@ -761,30 +787,27 @@ async def resubmit_order(
             db.add(order)
             db.flush()
 
-            applied = _apply_order_payload(
-                db, order, session, payload.id_type, payload.material_keys, batch, person)
+            applied = _apply_order_payload(db, order, session, batch, person)
             order = applied["order"]
-            logger.info("[pth] 重新提交（新建单）order_no=%s", order.o_order_no)
+            logger.info("[pth] 重新缴费（新建单）order_no=%s", order.o_order_no)
     except ValueError as e:
         db.rollback()
         return _err(str(e))
     except Exception as e:
         db.rollback()
-        logger.error("[pth] 重新提交失败: %s", e)
-        return _err(f"重新提交失败：{e}")
+        logger.error("[pth] 重新缴费失败: %s", e)
+        return _err(f"重新缴费失败：{e}")
 
     fee = applied["fee"]
     return _ok({
         "order_no": order.o_order_no,
         "amount_fen": order.o_money,
         "amount_yuan": round(order.o_money / 100, 2),
-        "id_type": fee.code,
-        "id_type_label": fee.label,
-        "need_material": bool(fee.need_material),
-        "material_count": order.o_material_count,
+        "id_type": fee["code"],
+        "id_type_label": fee["label"],
         "submit_count": order.o_submit_count,
         "order": pth.serialize_order(order),
-    }, "已重新提交，请完成缴费")
+    }, "已重新生成缴费单，请完成缴费")
 
 
 # ============================================================
@@ -820,7 +843,7 @@ async def report_not_self(
 
     return _ok({
         "service_phone": pth.SERVICE_PHONE,
-        "service_name": "潘老师",
+        "service_name": pth.SERVICE_PHONE_NAME,
     }, "已记录您的反馈，请联系学校核实")
 
 

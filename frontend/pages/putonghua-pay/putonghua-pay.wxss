@@ -754,9 +754,7 @@ page {
 }
 
 .status-banner--unpaid::before  { background: var(--primary); }
-.status-banner--auditing::before { background: var(--warn); }
-.status-banner--done::before     { background: var(--success); }
-.status-banner--rejected::before { background: var(--danger); }
+.status-banner--paid::before    { background: var(--success); }
 
 /* 图标底座：圆形浅色圆 + 语义色图标 */
 .status-icon {
@@ -773,9 +771,7 @@ page {
 }
 
 .status-banner--unpaid  .status-icon { background: var(--primary-soft); }
-.status-banner--auditing .status-icon { background: var(--warn-soft); }
-.status-banner--done     .status-icon { background: var(--success-soft); }
-.status-banner--rejected .status-icon { background: var(--danger-soft); }
+.status-banner--paid    .status-icon { background: var(--success-soft); }
 
 .status-body {
   position: relative;
@@ -795,9 +791,7 @@ page {
 }
 
 .status-banner--unpaid  .status-title { color: var(--primary-d); }
-.status-banner--auditing .status-title { color: #92400E; }
-.status-banner--done     .status-title { color: #047857; }
-.status-banner--rejected .status-title { color: #B91C1C; }
+.status-banner--paid    .status-title { color: #047857; }
 
 .status-sub {
   margin-top: 8rpx;
@@ -945,18 +939,13 @@ page {
   color: var(--muted);
 }
 
-/* 动态类名：history-state--{{item.refund_status > 0 ? 3 : item.audit_status}} */
-.history-state--1 {
+/* 动态类名：history-state--{{item.refund_status > 0 ? 'refunded' : 'paid'}} */
+.history-state--paid {
   background: var(--success-soft);
   color: var(--success);
 }
 
-.history-state--2 {
-  background: var(--danger-soft);
-  color: var(--danger);
-}
-
-.history-state--3 {
+.history-state--refunded {
   background: var(--warn-soft);
   color: var(--warn);
 }
@@ -1039,5 +1028,120 @@ page {
   margin-top: 6rpx;
   font-size: 23rpx;
   color: #A16207;
+  line-height: 1.6;
+}
+
+/* ==========================================================================
+   19. 应缴费用（信息确认页）
+   ========================================================================== */
+
+.fee-box {
+  padding: 8rpx 0 4rpx;
+}
+
+.fee-row {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 24rpx;
+  padding: 18rpx 0;
+  border-bottom: 2rpx solid var(--line);
+}
+
+.fee-row:last-child {
+  border-bottom: none;
+}
+
+.fee-label {
+  flex-shrink: 0;
+  font-size: 27rpx;
+  color: var(--muted);
+  line-height: 1.5;
+}
+
+.fee-value {
+  font-size: 28rpx;
+  font-weight: 600;
+  color: var(--text);
+  line-height: 1.5;
+  text-align: right;
+}
+
+.fee-desc {
+  flex: 1;
+  font-size: 24rpx;
+  color: var(--muted);
+  line-height: 1.6;
+  text-align: right;
+}
+
+/* 金额行：加粗 + 强调色 */
+.fee-row--amount {
+  align-items: center;
+  padding-top: 24rpx;
+  padding-bottom: 12rpx;
+}
+
+.fee-amount {
+  font-size: 44rpx;
+  font-weight: 700;
+  color: var(--cta-d);
+  line-height: 1.2;
+}
+
+/* ==========================================================================
+   20. 到校测试时间（缴费成功后）
+   ========================================================================== */
+
+.exam-card {
+  padding: 28rpx 32rpx;
+  margin-bottom: 20rpx;
+  border: 2rpx solid #BFDBFE;
+  border-radius: var(--radius-card);
+  background: var(--primary-soft);
+}
+
+.exam-head {
+  display: flex;
+  align-items: center;
+  gap: 10rpx;
+}
+
+.exam-head-icon {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 48rpx;
+  height: 48rpx;
+  border-radius: 50%;
+  background: #FFFFFF;
+}
+
+.exam-head-title {
+  font-size: 27rpx;
+  font-weight: 600;
+  color: var(--primary-d);
+  line-height: 1.4;
+}
+
+.exam-time {
+  margin-top: 16rpx;
+  font-size: 52rpx;
+  font-weight: 700;
+  color: var(--primary-d);
+  line-height: 1.2;
+  letter-spacing: 1rpx;
+}
+
+.exam-time--empty {
+  font-size: 32rpx;
+  font-weight: 600;
+  color: var(--muted);
+}
+
+.exam-tip {
+  margin-top: 12rpx;
+  font-size: 23rpx;
+  color: #1D4ED8;
   line-height: 1.6;
 }

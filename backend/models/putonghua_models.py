@@ -215,7 +215,17 @@ class PthFeeConfig(Base):
     """普通话考试身份与收费标准
 
     金额存表里，前端不写死；管理员可随时调整。
-    need_material=1 的身份（如「其他人员」）必须上传认证材料才能缴费。
+
+    2026.12.03 起小程序端**不再上传认证材料、不再审核**：
+    身份由管理端导入名单时按「从事职业」列判定并落库到 ``pth_person.id_type``，
+    本表只提供 code/label/amount_fen 供小程序展示应缴费用。
+    ``need_material`` 字段保留（管理端仍可维护），但小程序不再据此阻断缴费。
+
+    match_keywords —— 管理端新增（2026.12.03）
+    ---------------------------------------------------
+    「从事职业」列 → 身份的匹配关键词（逗号分隔多个）。
+    由**管理端**导入名单时使用（按关键词长度降序匹配，先命中者胜出）。
+    小程序端只读取 code/label/amount_fen/is_default，不依赖此列。
     """
     __tablename__ = 'pth_fee_config'
     __table_args__ = {'implicit_returning': False}
@@ -226,6 +236,8 @@ class PthFeeConfig(Base):
     label = Column(String(50), nullable=False, comment='身份中文名')
     amount_fen = Column(Integer, nullable=False, default=0, comment='金额（单位：分）')
     need_material = Column(Integer, nullable=False, default=0, comment='是否必须上传认证材料：0=否 1=是')
+    match_keywords = Column(String(500), nullable=True,
+                             comment='从事职业匹配关键词（逗号分隔多个，管理端导入用）')
     is_default = Column(Integer, nullable=False, default=0, comment='是否默认选中：0=否 1=是')
     sort_order = Column(Integer, nullable=False, default=0, comment='排序号')
     is_active = Column(Integer, nullable=False, default=1, index=True, comment='是否启用：1=启用 0=停用')

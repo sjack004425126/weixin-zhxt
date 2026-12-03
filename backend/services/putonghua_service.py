@@ -69,8 +69,9 @@ SMS_COOLDOWN_SECONDS = 60
 # 认证材料最大张数
 MAX_MATERIAL_COUNT = 6
 
-# 学校普通话业务负责人电话（潘老师）—— 用户点「不是本人」时拨打
-SERVICE_PHONE = "19840352776"
+# 学校普通话业务负责人电话（王老师）—— 用户信息有误时拨打
+SERVICE_PHONE = "17608557500"
+SERVICE_PHONE_NAME = "王老师"
 
 # 身份编码（与 pth_fee_config.code 一致）
 ID_TYPE_MIDDLE_SCHOOL = "middle_school"
@@ -470,6 +471,57 @@ def resolve_default_id_type(db: Session, person: Optional[PthPerson]) -> str:
         return defaults[0]["code"]
 
     return ID_TYPE_OTHER
+
+
+def resolve_person_fee(
+    db: Session, person: Optional[PthPerson]
+) -> Optional[Dict[str, Any]]:
+    """按名单里已判定的身份，返回该人员应缴的收费标准。
+
+    2026.12.03 起：身份由**管理端导入名单时**按「从事职业」列 +
+    ``pth_fee_config.match_keywords`` 判定并落库到 ``pth_person.id_type``，
+    小程序端不再让用户自选身份，也不再上传认证材料。
+
+    优先级：
+        1. ``pth_person.id_type``（且在 pth_fee_config 中启用）→ 用它
+        2. 收费标准里 ``is_default=1`` 的项（通常是「其他人员」50 元）
+        3. 兜底「其他人员」
+
+    Returns:
+        dict: ``{"code","label","amount_fen","amount_yuan","remark"}``；
+        找不到任何可用配置时返回 None。
+    """
+    options = get_fee_options(db)
+    if not options:
+        return None
+
+    by_code = {o["code"]: o for o in options}
+
+    # 1) 名单已判定的身份
+    if person and person.id_type:
+        opt = by_code.get(person.id_type)
+        if opt:
+            return _fee_dict(opt)
+
+    # 2) 默认身份
+    for o in options:
+        if o.get("is_default"):
+            return _fee_dict(o)
+
+    # 3) 兜底
+    opt = by_code.get(ID_TYPE_OTHER) or options[0]
+    return _fee_dict(opt)
+
+
+def _fee_dict(opt: Dict[str, Any]) -> Dict[str, Any]:
+    """get_fee_options 的单条 → 缴费单用的精简结构。"""
+    return {
+        "code": opt["code"],
+        "label": opt["label"],
+        "amount_fen": opt["amount_fen"],
+        "amount_yuan": opt["amount_yuan"],
+        "remark": opt.get("remark") or "",
+    }
 
 
 # ============================================================

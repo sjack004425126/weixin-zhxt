@@ -2,9 +2,15 @@
 """
 普通话缴费 —— 接口端到端自测脚本
 
-打的是本地测试实例（默认 http://127.0.0.1:3150），不依赖微信真实环境：
+打的是本地实例（默认 http://127.0.0.1:3150），不依赖微信真实环境：
 - 短信验证码路径通过直接写 Redis 绕过真实短信发送
 - 微信支付下单 / 回调通过打桩验证（只验证单据字段与状态机，不真的调微信）
+
+2026.12.03 流程变更：
+- 身份与金额由**后端按名单判定**（pth_person.id_type + pth_fee_config），
+  前端不再提交 id_type，也不再上传认证材料
+- 取消「材料审核 / 驳回重提」流程，改为「信息有误 → 电话联系学校」
+- 到校测试时间取 pth_person.arrive_time
 
 用法：
     python scripts/pth_api_test.py
@@ -82,8 +88,61 @@ def cleanup_orders(phone):
         db.flush()
 
 
+def find_person_by_phone(phone):
+    """查名单里的人，返回 (id, name, id_type, arrive_time, occupation)。"""
+    from init.database_optimized import db_manager
+    from models.putonghua_models import PthPerson
+    db_manager.init_db("development")
+    with db_manager.get_db_session() as db:
+        p = db.query(PthPerson).filter(PthPerson.phone == phone).first()
+        if not p:
+            return None
+        return {
+            "id": p.id,
+            "name": p.name,
+            "id_type": p.id_type,
+            "arrive_time": p.arrive_time,
+            "occupation": p.occupation,
+        }
+
+
+def fee_of(code):
+    """按身份编码取收费标准（amount_fen）。"""
+    from init.database_optimized import db_manager
+    from models.putonghua_models import PthFeeConfig
+    db_manager.init_db("development")
+    with db_manager.get_db_session() as db:
+        f = db.query(PthFeeConfig).filter(PthFeeConfig.code == code).first()
+        return f.amount_fen if f else 0
+
+
 def main():
     print(f"目标后端: {BASE}")
+
+    # ---------- 0. 找测试对象（按名单里真实存在的人） ----------
+    section("0. 准备测试数据（从当前批次名单里取一个已判身份的人）")
+    from init.database_optimized import db_manager
+    from models.putonghua_models import PthBatch, PthPerson
+    db_manager.init_db("development")
+    with db_manager.get_db_session() as db:
+        batch = db.query(PthBatch).filter(PthBatch.status == 1).first()
+        if not batch:
+            print("  ⚠️ 没有启用批次，测试无法进行")
+            return 1
+        person = (db.query(PthPerson)
+                  .filter(PthPerson.id_type.isnot(None))
+                  .filter(PthPerson.phone.isnot(None))
+                  .first())
+        if not person:
+            print("  ⚠️ 名单里没有带身份的��，测试无法进行")
+            return 1
+        phone = person.phone
+        expect_code = person.id_type
+        expect_name = person.name
+        expect_arrive = person.arrive_time or ""
+    print(f"  测试对象: {expect_name} / {phone} / 名单身份={expect_code} / 到校时间={expect_arrive}")
+    cleanup_orders(phone)
+    expect_fen = fee_of(expect_code)
 
     # ---------- 1. 身份与收费标准（免认证） ----------
     section("1. GET /pth/identity_options")
@@ -93,7 +152,6 @@ def main():
     opts = (body.get("data") or {}).get("options") or []
     check("返回 4 个身份", len(opts) == 4, f"got {len(opts)}")
     check("金额单位是分", all(o["amount_fen"] > 0 for o in opts), str(opts)[:200])
-    check("other 需材料", any(o["code"] == "other" and o["need_material"] == 1 for o in opts), str(opts))
     check("default_code 存在", (body.get("data") or {}).get("default_code") == "other",
           str((body.get("data") or {}).get("default_code")))
 
@@ -103,11 +161,10 @@ def main():
     check("HTTP 200", sc == 200, f"got {sc}")
     check("success=False（名单外拒绝）", body.get("success") is False, str(body)[:200])
     check("提示含未查询到", "未查询到" in (body.get("msg") or ""), body.get("msg"))
+    check("提示含联系电话", "17608557500" in (body.get("msg") or ""), body.get("msg"))
 
     # ---------- 3. 名单内手机号 + 验证码 → 建 session ----------
     section("3. POST /pth/auth/sms/verify —— 建立 session")
-    phone = "13800001111"  # 张三
-    cleanup_orders(phone)
     code = seed_sms_code(phone)
     sc, body = api("POST", "/pth/auth/sms/verify",
                    json={"phone": phone, "code": code, "login_code": "fake"})
@@ -117,24 +174,43 @@ def main():
     session = data.get("session_token")
     check("返回 session_token", bool(session), str(data)[:200])
     check("matched=True", data.get("matched") is True, str(data)[:200])
-    person = data.get("person") or {}
-    check("识别到姓名 张三", person.get("name") == "张三", str(person))
-    check("手机号脱敏", person.get("phone_masked") == "138****1111", str(person))
-    check("默认身份取 Excel 预填（middle_school）",
-          data.get("default_id_type") == "middle_school", str(data.get("default_id_type")))
+    person_data = data.get("person") or {}
+    check(f"识别到姓名 {expect_name}", person_data.get("name") == expect_name, str(person_data))
+    check("手机号脱敏", "****" in (person_data.get("phone_masked") or ""),
+          str(person_data.get("phone_masked")))
+    check("返回到校时间", person_data.get("arrive_time") == expect_arrive,
+          f"{person_data.get('arrive_time')} != {expect_arrive}")
+
+    # ---- 2026.12.03：身份与费用由后端按名单判定 ----
+    fee = data.get("fee") or {}
+    check("返回 fee（后端判定）", bool(fee), str(data)[:200])
+    check(f"fee.code = 名单身份 {expect_code}", fee.get("code") == expect_code, str(fee))
+    check("fee.amount_fen = 收费标准", fee.get("amount_fen") == expect_fen,
+          f"{fee.get('amount_fen')} != {expect_fen}")
+    check("返回联系电话 17608557500", data.get("service_phone") == "17608557500",
+          str(data.get("service_phone")))
+    check("返回联系人 王老师", data.get("service_phone_name") == "王老师",
+          str(data.get("service_phone_name")))
+    check("不再返回 default_id_type（用户不可选）", "default_id_type" not in data, str(data)[:200])
 
     headers = {"X-Pth-Session": session or ""}
 
     # ---------- 4. 家长代缴匹配（phone_backup） ----------
     section("4. 家长代缴：phone_backup 匹配")
-    parent_phone = "13900002222"  # 张三的家长手机号
-    cleanup_orders(parent_phone)
-    seed_sms_code(parent_phone, "654321")
-    sc, body = api("POST", "/pth/auth/sms/verify",
-                   json={"phone": parent_phone, "code": "654321", "login_code": "fake"})
-    check("家长手机号可认证", body.get("success") is True, str(body)[:300])
-    check("仍匹配到张三", (body.get("data") or {}).get("person", {}).get("name") == "张三",
-          str(body.get("data"))[:200])
+    with db_manager.get_db_session() as db:
+        p = db.query(PthPerson).filter(PthPerson.phone == phone).first()
+        backup = p.phone_backup if p else None
+    if backup:
+        cleanup_orders(backup)
+        seed_sms_code(backup, "654321")
+        sc, body = api("POST", "/pth/auth/sms/verify",
+                       json={"phone": backup, "code": "654321", "login_code": "fake"})
+        check("家长手机号可认证", body.get("success") is True, str(body)[:300])
+        check(f"仍匹配到 {expect_name}",
+              (body.get("data") or {}).get("person", {}).get("name") == expect_name,
+              str(body.get("data"))[:200])
+    else:
+        print("  [SKIP] 该考生没有备用手机号")
 
     # ---------- 5. 未认证访问受保护接口 ----------
     section("5. 未带 session 访问受保护接口 → 401")
@@ -144,11 +220,9 @@ def main():
     sc, body = api("GET", "/pth/my/order", headers={"X-Pth-Session": "bogus-token"})
     check("无效 session → 401", sc == 401, f"got {sc}")
 
-    # ---------- 6. 创建缴费单（中学生，不需材料） ----------
-    section("6. POST /pth/order/create —— 创建缴费单")
-    sc, body = api("POST", "/pth/order/create",
-                   headers=headers,
-                   json={"id_type": "middle_school", "material_keys": []})
+    # ---------- 6. 创建缴费单：身份/金额由后端判定 ----------
+    section("6. POST /pth/order/create —— 身份与金额由后端按名单判定")
+    sc, body = api("POST", "/pth/order/create", headers=headers, json={})
     check("HTTP 200", sc == 200, f"got {sc}")
     check("success=True", body.get("success") is True, str(body)[:300])
     d = body.get("data") or {}
@@ -157,33 +231,23 @@ def main():
     check("订单号格式 PTH+日期(14位)+随机(6位)",
           bool(order_no) and order_no.startswith("PTH") and len(order_no) == 3 + 14 + 6,
           str(order_no))
-    check("金额=1500分（中学生）", d.get("amount_fen") == 1500, str(d.get("amount_fen")))
-    check("身份中文=中学生", d.get("id_type_label") == "中学生", str(d.get("id_type_label")))
+    check(f"金额 = {expect_fen} 分（按名单身份）", d.get("amount_fen") == expect_fen,
+          f"{d.get('amount_fen')} != {expect_fen}")
+    check("身份编码 = 名单身份", d.get("id_type") == expect_code, str(d.get("id_type")))
+    check("不需要材料（material_count=0）", d.get("order", {}).get("material_count") == 0,
+          str(d.get("order"))[:200])
 
-    # ---------- 7. 需材料身份未传材料 → 拒绝 ----------
-    section("7. POST /pth/order/create —— other 身份未传材料应被拒")
-    sc, body = api("POST", "/pth/order/create",
-                   headers=headers,
+    # 前端传了 id_type 也应被忽略（后端以名单为准）
+    sc, body = api("POST", "/pth/order/create", headers=headers,
                    json={"id_type": "other", "material_keys": []})
-    check("HTTP 200", sc == 200, f"got {sc}")
-    check("success=False", body.get("success") is False, str(body)[:200])
-    check("提示需要上传材料", "材料" in (body.get("msg") or ""), body.get("msg"))
-
-    # ---------- 8. 重复创建 → 复用同一条单（数量不膨胀） ----------
-    section("8. 重复创建 → 应复用同一条有效单")
-    sc, body = api("POST", "/pth/order/create",
-                   headers=headers,
-                   json={"id_type": "college", "material_keys": []})
-    check("HTTP 200", sc == 200, f"got {sc}")
     d2 = body.get("data") or {}
-    check("仍是同一个 order_id 关联（order_no 换新）",
-          d2.get("order_no") != order_no, f"{order_no} vs {d2.get('order_no')}")
-    check("金额改为 2000分（大中专）", d2.get("amount_fen") == 2000, str(d2.get("amount_fen")))
+    check("前端传 id_type 被忽略（仍按名单身份）",
+          d2.get("id_type") == expect_code, str(d2.get("id_type")))
+    check("前端传 id_type 不改金额",
+          d2.get("amount_fen") == expect_fen, str(d2.get("amount_fen")))
 
     # 库内应只有 1 条有效单
-    from init.database_optimized import db_manager
     from sqlalchemy import text
-    db_manager.init_db("development")
     with db_manager.get_db_session() as db:
         cnt = db.execute(text(
             "SELECT COUNT(*) FROM pth_payinfo WHERE o_phone=:p AND o_close=0 "
@@ -191,8 +255,8 @@ def main():
             {"p": phone}).scalar()
     check("库内有效单只有 1 条", cnt == 1, f"got {cnt}")
 
-    # ---------- 9. 我的报名 ----------
-    section("9. GET /pth/my/order")
+    # ---------- 7. 我的报名 ----------
+    section("7. GET /pth/my/order")
     sc, body = api("GET", "/pth/my/order", headers=headers)
     check("HTTP 200", sc == 200, f"got {sc}")
     check("success=True", body.get("success") is True, str(body)[:200])
@@ -200,17 +264,22 @@ def main():
     check("has_order=True", d.get("has_order") is True, str(d)[:200])
     o = d.get("order") or {}
     check("订单状态为未支付", o.get("pay_status") == 0, str(o)[:200])
-    check("手机号脱敏展示", o.get("phone_masked") == "138****1111", str(o)[:200])
+    check("手机号脱敏展示", "****" in (o.get("phone_masked") or ""), str(o)[:200])
     check("含历史记录列表", isinstance(d.get("history"), list), str(type(d.get("history"))))
+    check("返回 fee", bool(d.get("fee")), str(d)[:200])
+    check("返回到校测试时间", d.get("arrive_time") == expect_arrive,
+          f"{d.get('arrive_time')} != {expect_arrive}")
+    check("返回联系电话 17608557500", d.get("service_phone") == "17608557500",
+          str(d.get("service_phone")))
+    check("person 含到校时间", (d.get("person") or {}).get("arrive_time") == expect_arrive,
+          str(d.get("person"))[:200])
 
-    # ---------- 10. 唯一索引：直接插入第二条有效单应被 DB 拒绝 ----------
-    section("10. 过滤唯一索引：第二条有效单应被数据库拒绝")
+    # ---------- 8. 唯一索引：直接插入第二条有效单应被 DB 拒绝 ----------
+    section("8. 过滤唯一索引：第二条有效单应被数据库拒绝")
     dup_rejected = False
     try:
-        from init.database_optimized import db_manager
         from models.putonghua_models import PthPayinfo
         from services.putonghua_service import generate_order_no
-        db_manager.init_db("development")
         with db_manager.get_db_session() as db:
             row = db.execute(text(
                 "SELECT TOP 1 o_id, o_pc, o_person_id FROM pth_payinfo WHERE o_phone=:p"),
@@ -229,98 +298,39 @@ def main():
     else:
         check("第二条有效单被唯一索引拒绝", False, "居然插入成功了")
 
-    # ---------- 11. 退款后可以重新占用名额 ----------
-    section("11. 旧单退款后 → 唯一索引豁免，可新建")
+    # ---------- 9. 退款后可再占用名额 ----------
+    section("9. 旧单退款后 → 唯一索引豁免，可新建")
     try:
-        from init.database_optimized import db_manager
-        from sqlalchemy import text
-        db_manager.init_db("development")
         with db_manager.get_db_session() as db:
             db.execute(text(
                 "UPDATE pth_payinfo SET o_tk_status=2, o_close=0 "
                 "WHERE o_phone=:p AND o_status=0 AND o_tk_status=0"), {"p": phone})
             db.flush()
-        sc, body = api("POST", "/pth/order/create", headers=headers,
-                       json={"id_type": "middle_school", "material_keys": []})
+        sc, body = api("POST", "/pth/order/create", headers=headers, json={})
         check("退款后可再创建新单", body.get("success") is True, str(body)[:300])
     except Exception as e:
         check("退款后可再创建新单", False, str(e)[:200])
 
-    # ---------- 12. 上传材料 ----------
-    section("12. POST /pth/material/upload")
-    # 造一个 1x1 png
-    png = bytes.fromhex(
-        "89504e470d0a1a0a0000000d4948445200000001000000010806000000"
-        "1f15c4890000000d4944415478da63fccfc0500f0004850181a0d0a3"
-        "0000000049454e44ae426082"
-    )
-    sc, body = api("POST", "/pth/material/upload", headers=headers,
-                   files={"files": ("test.png", png, "image/png")})
+    # ---------- 10. 重新缴费（resubmit）：仅退款场景可用 ----------
+    section("10. POST /pth/order/resubmit —— 退款后重新生成缴费单")
+    sc, body = api("POST", "/pth/order/resubmit", headers=headers, json={})
     check("HTTP 200", sc == 200, f"got {sc}")
     check("success=True", body.get("success") is True, str(body)[:300])
-    mats = (body.get("data") or {}).get("materials") or []
-    check("返回 1 个材料", len(mats) == 1, str(mats)[:200])
-    if mats:
-        key = mats[0].get("key") or ""
-        check("key 是纯 MinIO key（含 pth/material/ 前缀，不含桶名）",
-              key.startswith("pth/material/") and not key.startswith("zhxt/"), key)
-
-        # ---------- 13. 带材料创建 other 身份单 ----------
-        section("13. POST /pth/order/create —— other 身份带材料")
-        sc, body = api("POST", "/pth/order/create", headers=headers,
-                       json={"id_type": "other", "material_keys": [key]})
-        check("HTTP 200", sc == 200, f"got {sc}")
-        check("success=True", body.get("success") is True, str(body)[:300])
-        d = body.get("data") or {}
-        check("金额=5000分（其他人员）", d.get("amount_fen") == 5000, str(d.get("amount_fen")))
-        check("材料数=1", d.get("material_count") == 1, str(d.get("material_count")))
-
-        # ---------- 14. 我的报名含材料预览 URL ----------
-        section("14. GET /pth/my/order —— 含材料预签名 URL")
-        sc, body = api("GET", "/pth/my/order", headers=headers)
-        check("HTTP 200", sc == 200, f"got {sc}")
-        d = body.get("data") or {}
-        mm = d.get("materials") or []
-        check("返回 1 个材料", len(mm) == 1, str(mm)[:200])
-        if mm:
-            check("有预签名 URL", bool(mm[0].get("url")), str(mm[0])[:200])
-            check("URL 含 X-Amz 签名", "X-Amz" in (mm[0].get("url") or ""),
-                  (mm[0].get("url") or "")[:120])
-
-    # ---------- 15. 驳回 → 可重新提交 ----------
-    section("15. 驳回后重新提交")
-    from init.database_optimized import db_manager
-    from sqlalchemy import text
-    db_manager.init_db("development")
-    with db_manager.get_db_session() as db:
-        db.execute(text(
-            "UPDATE pth_payinfo SET o_audit_status=2, o_audit_remark='材料不清晰' "
-            "WHERE o_phone=:p"), {"p": phone})
-        db.flush()
-
-    sc, body = api("GET", "/pth/my/order", headers=headers)
-    d = body.get("data") or {}
-    o = d.get("order") or {}
-    check("订单显示被驳回", o.get("audit_status") == 2, str(o)[:200])
-    check("带驳回原因", o.get("audit_remark") == "材料不清晰", str(o)[:200])
-    check("can_resubmit=True", o.get("can_resubmit") is True, str(o)[:200])
-
-    sc, body = api("POST", "/pth/order/resubmit", headers=headers,
-                   json={"id_type": "middle_school", "material_keys": []})
-    check("HTTP 200", sc == 200, f"got {sc}")
-    check("success=True（可重新提交）", body.get("success") is True, str(body)[:300])
     d = body.get("data") or {}
     check("submit_count 累加", d.get("submit_count", 0) >= 2, str(d.get("submit_count")))
-    check("审核状态重置为待审核", (d.get("order") or {}).get("audit_status") == 0,
-          str(d.get("order"))[:200])
+    check("金额仍按名单身份", d.get("amount_fen") == expect_fen, str(d.get("amount_fen")))
 
-    # ---------- 16. 不是本人申诉 ----------
-    section("16. POST /pth/report/not_self")
+    # ---------- 11. 不是本人申诉 ----------
+    section("11. POST /pth/report/not_self")
     sc, body = api("POST", "/pth/report/not_self", headers=headers,
-                   json={"reason": "我不是张三，我是张三同学"})
+                   json={"reason": "名单信息与本人不符"})
     check("HTTP 200", sc == 200, f"got {sc}")
     check("success=True", body.get("success") is True, str(body)[:200])
-    check("返回联系电话", bool((body.get("data") or {}).get("service_phone")),
+    check("返回联系电话 17608557500",
+          (body.get("data") or {}).get("service_phone") == "17608557500",
+          str(body.get("data")))
+    check("返回联系人 王老师",
+          (body.get("data") or {}).get("service_name") == "王老师",
           str(body.get("data")))
 
     with db_manager.get_db_session() as db:
@@ -328,19 +338,17 @@ def main():
                         {"p": phone}).scalar()
     check("申诉已落库", rc >= 1, f"got {rc}")
 
-    # ---------- 17. 预支付：无 openid 时应报错而不是崩 ----------
-    section("17. POST /pth/order/prepay —— 无有效 openid 时的表现")
+    # ---------- 12. 预支付：无 openid 时应报错而不是崩 ----------
+    section("12. POST /pth/order/prepay —— 无有效 openid 时的表现")
     cur_order_no = d.get("order_no")
     sc, body = api("POST", "/pth/order/prepay", headers=headers,
                    json={"order_no": cur_order_no, "login_code": "fake-code"})
     check("HTTP 200（不 500）", sc == 200, f"got {sc} body={str(body)[:150]}")
     check("返回结构化失败", body.get("success") is False, str(body)[:250])
 
-    # ---------- 18. 订单号唯一性 ----------
-    section("18. 订单号唯一性抽查")
-    from init.database_optimized import db_manager
+    # ---------- 13. 订单号唯一性 ----------
+    section("13. 订单号唯一性抽查")
     from services.putonghua_service import generate_order_no, generate_unique_order_no
-    db_manager.init_db("development")
     nos = [generate_order_no() for _ in range(2000)]
     check("2000 个随机订单号格式统一",
           all(len(n) == 23 and n.startswith("PTH") for n in nos), nos[0])
@@ -353,8 +361,8 @@ def main():
     check("generate_unique_order_no 格式正确",
           len(uniq) == 23 and uniq.startswith("PTH"), uniq)
 
-    # ---------- 19. 手机号归一化 ----------
-    section("19. 手机号归一化")
+    # ---------- 14. 手机号归一化 ----------
+    section("14. 手机号归一化")
     from services.putonghua_service import normalize_phone, mask_phone
     cases = [
         ("13800001111", "13800001111"),
@@ -368,6 +376,21 @@ def main():
         got = normalize_phone(raw)
         check(f"normalize({raw!r}) = {want}", got == want, f"got {got!r}")
     check("mask_phone", mask_phone("13800001111") == "138****1111", mask_phone("13800001111"))
+
+    # ---------- 15. 费用解析：resolve_person_fee ----------
+    section("15. resolve_person_fee —— 按名单身份解析应缴费用")
+    from services.putonghua_service import resolve_person_fee
+    with db_manager.get_db_session() as db:
+        p = db.query(PthPerson).filter(PthPerson.phone == phone).first()
+        fee2 = resolve_person_fee(db, p)
+    check("返回费用配置", bool(fee2), str(fee2))
+    check(f"金额 = {expect_fen} 分", (fee2 or {}).get("amount_fen") == expect_fen, str(fee2))
+    check("身份编码正确", (fee2 or {}).get("code") == expect_code, str(fee2))
+    # 没有 id_type 的人 → 兜底默认身份
+    with db_manager.get_db_session() as db:
+        p2 = db.query(PthPerson).filter(PthPerson.id_type.is_(None)).first()
+        fee3 = resolve_person_fee(db, p2)
+    check("无身份时兜底到默认项", bool(fee3), str(fee3))
 
     # ---------- 汇总 ----------
     section(f"汇总：PASS={PASS}  FAIL={FAIL}")

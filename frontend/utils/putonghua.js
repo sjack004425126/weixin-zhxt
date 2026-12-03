@@ -145,14 +145,12 @@ function uploadMaterials(filePaths) {
 
 /**
  * 创建 / 更新缴费单
- * @param {string} idType 身份编码
- * @param {Array<string>} materialKeys 材料 key 列表
+ *
+ * 2026.12.03 起身份与金额由**后端按名单判定**（pth_person.id_type +
+ * pth_fee_config），前端不再提交 id_type / material_keys。
  */
-function createOrder(idType, materialKeys) {
-  return http.post('/pth/order/create', {
-    id_type: idType,
-    material_keys: materialKeys || []
-  }, withSession({ showLoading: true, loadingTitle: '生成中...' }));
+function createOrder() {
+  return http.post('/pth/order/create', {}, withSession({ showLoading: true, loadingTitle: '生成中...' }));
 }
 
 /**
@@ -203,15 +201,10 @@ function getMyOrder() {
 }
 
 /**
- * 被驳回后重新提交
- * @param {string} idType 身份编码
- * @param {Array<string>} materialKeys 材料 key 列表
+ * 重新生成缴费单（退款后需要重新缴费时用）
  */
-function resubmit(idType, materialKeys) {
-  return http.post('/pth/order/resubmit', {
-    id_type: idType,
-    material_keys: materialKeys || []
-  }, withSession({ showLoading: true, loadingTitle: '提交中...' }));
+function resubmit() {
+  return http.post('/pth/order/resubmit', {}, withSession({ showLoading: true, loadingTitle: '提交中...' }));
 }
 
 /**
