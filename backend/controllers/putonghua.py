@@ -327,6 +327,20 @@ async def auth_sms_verify(
 # 3) 身份与收费标准
 # ============================================================
 
+@router.get("/service_teacher")
+async def get_service_teacher_info(db: Session = DatabaseDep):
+    """取「联系老师」信息（姓名 + 电话）—— **免认证**。
+
+    认证页（还没登录时）就要能显示并拨打老师电话，所以这个接口不带 session。
+    数据来自 pth_teacher 表（管理端维护），小程序端只读启用中的记录。
+    """
+    teacher = pth.get_service_teacher(db)
+    return _ok({
+        "name": teacher["name"],
+        "phone": teacher["phone"],
+    })
+
+
 @router.get("/identity_options")
 async def get_identity_options(
     x_pth_session: Optional[str] = Header(None, alias="X-Pth-Session"),

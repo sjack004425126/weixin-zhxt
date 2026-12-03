@@ -95,6 +95,15 @@ function getIdentityOptions() {
   return http.get('/pth/identity_options', {}, { ...PTH_OPTS, showLoading: false });
 }
 
+/**
+ * 取「联系老师」信息（姓名 + 电话）——免认证。
+ *
+ * 数据来自 pth_teacher 表（管理端维护），认证页在未登录时也要能显示并拨打。
+ */
+function getServiceTeacher() {
+  return http.get('/pth/service_teacher', {}, { ...PTH_OPTS, showLoading: false });
+}
+
 // ------------------------------------------------------------------
 // 材料上传
 // ------------------------------------------------------------------
@@ -225,6 +234,7 @@ module.exports = {
   sendSmsCode,
   authSms,
   getIdentityOptions,
+  getServiceTeacher,
   uploadMaterials,
   createOrder,
   prepay,

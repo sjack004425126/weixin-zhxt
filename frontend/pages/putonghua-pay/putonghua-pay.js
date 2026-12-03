@@ -8,7 +8,7 @@
  *
  * 2026.12.03 起：不再让用户自选身份、不再上传认证材料、不再有审核/驳回流程。
  * 身份与金额由后端按名单（pth_person.id_type + pth_fee_config）判定，
- * 信息有误直接电话联系学校（王老师）。
+ * 信息有误直接电话联系学校（联系人取自 pth_teacher 表，管理端维护）。
  *
  * 状态机由后端 pth_payinfo 驱动，页面只负责渲染后端返回的 order 快照。
  */
@@ -59,6 +59,8 @@ createPage({
   _timer: null,
 
   onLoad() {
+    // 拉取「联系老师」信息（pth_teacher 表，免认证）——认证页就要能显示并拨打
+    this._loadServiceTeacher();
     // 有本地 session 就直接查我的报名信息
     if (pth.getSession()) {
       this._loadMyOrder(true);
@@ -111,6 +113,31 @@ createPage({
         wx.showToast({ title: '已退出', icon: 'success' });
       }
     });
+  },
+
+  // ============================================================
+  // 联系老师
+  // ============================================================
+
+  /**
+   * 拉取「联系老师」信息（姓名 + 电话）。
+   *
+   * 数据来自 pth_teacher 表（biz_type=teacher_exam 且启用中的记录），
+   * 由管理端维护，小程序端不写死。
+   */
+  async _loadServiceTeacher() {
+    try {
+      const data = await pth.getServiceTeacher();
+      if (data && data.phone) {
+        this.setData({
+          servicePhone: data.phone,
+          servicePhoneName: data.name || ''
+        });
+      }
+    } catch (err) {
+      // 静默失败：认证后 _loadMyOrder / _afterAuth 还会再带一次
+      console.log('加载联系老师失败', err);
+    }
   },
 
   // ============================================================

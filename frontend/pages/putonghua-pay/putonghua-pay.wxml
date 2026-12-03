@@ -138,7 +138,10 @@
       </view>
       <view class="entry-body">
         <view class="entry-title">联系学校</view>
-        <view class="entry-desc">查不到报名记录？拨打老师电话核实</view>
+        <view class="entry-desc" wx:if="{{servicePhone}}">
+          {{servicePhoneName || '老师'}} · {{servicePhone}}
+        </view>
+        <view class="entry-desc" wx:else>查不到报名记录？拨打老师电话核实</view>
       </view>
       <view class="entry-arrow"><van-icon name="arrow" size="28rpx" color="#94A3B8" /></view>
     </view>

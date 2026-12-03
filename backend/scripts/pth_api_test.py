@@ -116,6 +116,22 @@ def fee_of(code):
         return f.amount_fen if f else 0
 
 
+def service_teacher():
+    """取 pth_teacher 里启用的普通话考试联系人（期望值）。"""
+    from init.database_optimized import db_manager
+    from models.putonghua_models import PthTeacher
+    db_manager.init_db("development")
+    with db_manager.get_db_session() as db:
+        t = (db.query(PthTeacher)
+             .filter(PthTeacher.biz_type == "teacher_exam",
+                     PthTeacher.is_active == 1)
+             .order_by(PthTeacher.sort_order.asc(), PthTeacher.id.asc())
+             .first())
+        if not t:
+            return None
+        return {"name": t.name, "phone": t.phone}
+
+
 def main():
     print(f"目标后端: {BASE}")
 
@@ -155,13 +171,34 @@ def main():
     check("default_code 存在", (body.get("data") or {}).get("default_code") == "other",
           str((body.get("data") or {}).get("default_code")))
 
+    # ---------- 1.5 联系老师（免认证，取自 pth_teacher） ----------
+    section("1.5 GET /pth/service_teacher —— 联系老师信息（免认证）")
+    want_teacher = service_teacher()
+    sc, body = api("GET", "/pth/service_teacher")
+    check("HTTP 200", sc == 200, f"got {sc}")
+    check("success=True", body.get("success") is True, str(body)[:200])
+    td = body.get("data") or {}
+    check("返回姓名", bool(td.get("name")), str(td))
+    check("返回电话", bool(td.get("phone")), str(td))
+    if want_teacher:
+        check(f"姓名 = pth_teacher 里的 {want_teacher['name']}",
+              td.get("name") == want_teacher["name"],
+              f"{td.get('name')} != {want_teacher['name']}")
+        check(f"电话 = pth_teacher 里的 {want_teacher['phone']}",
+              td.get("phone") == want_teacher["phone"],
+              f"{td.get('phone')} != {want_teacher['phone']}")
+    else:
+        print("  [SKIP] pth_teacher 里没有启用的 teacher_exam 记录")
+
     # ---------- 2. 名单外手机号拒绝发短信 ----------
     section("2. POST /pth/auth/sms/send —— 名单外手机号应被拒")
     sc, body = api("POST", "/pth/auth/sms/send", json={"phone": "13899999999"})
     check("HTTP 200", sc == 200, f"got {sc}")
     check("success=False（名单外拒绝）", body.get("success") is False, str(body)[:200])
     check("提示含未查询到", "未查询到" in (body.get("msg") or ""), body.get("msg"))
-    check("提示含联系电话", "17608557500" in (body.get("msg") or ""), body.get("msg"))
+    if want_teacher:
+        check("提示里的电话 = pth_teacher 里的电话（不是硬编码）",
+              want_teacher["phone"] in (body.get("msg") or ""), body.get("msg"))
 
     # ---------- 3. 名单内手机号 + 验证码 → 建 session ----------
     section("3. POST /pth/auth/sms/verify —— 建立 session")
@@ -187,10 +224,13 @@ def main():
     check(f"fee.code = 名单身份 {expect_code}", fee.get("code") == expect_code, str(fee))
     check("fee.amount_fen = 收费标准", fee.get("amount_fen") == expect_fen,
           f"{fee.get('amount_fen')} != {expect_fen}")
-    check("返回联系电话 17608557500", data.get("service_phone") == "17608557500",
-          str(data.get("service_phone")))
-    check("返回联系人 王老师", data.get("service_phone_name") == "王老师",
-          str(data.get("service_phone_name")))
+    if want_teacher:
+        check("返回联系电话 = pth_teacher 里的电话",
+              data.get("service_phone") == want_teacher["phone"],
+              str(data.get("service_phone")))
+        check("返回联系人 = pth_teacher 里的姓名",
+              data.get("service_phone_name") == want_teacher["name"],
+              str(data.get("service_phone_name")))
     check("不再返回 default_id_type（用户不可选）", "default_id_type" not in data, str(data)[:200])
 
     headers = {"X-Pth-Session": session or ""}
@@ -269,8 +309,10 @@ def main():
     check("返回 fee", bool(d.get("fee")), str(d)[:200])
     check("返回到校测试时间", d.get("arrive_time") == expect_arrive,
           f"{d.get('arrive_time')} != {expect_arrive}")
-    check("返回联系电话 17608557500", d.get("service_phone") == "17608557500",
-          str(d.get("service_phone")))
+    if want_teacher:
+        check("返回联系电话 = pth_teacher 里的电话",
+              d.get("service_phone") == want_teacher["phone"],
+              str(d.get("service_phone")))
     check("person 含到校时间", (d.get("person") or {}).get("arrive_time") == expect_arrive,
           str(d.get("person"))[:200])
 
@@ -326,12 +368,13 @@ def main():
                    json={"reason": "名单信息与本人不符"})
     check("HTTP 200", sc == 200, f"got {sc}")
     check("success=True", body.get("success") is True, str(body)[:200])
-    check("返回联系电话 17608557500",
-          (body.get("data") or {}).get("service_phone") == "17608557500",
-          str(body.get("data")))
-    check("返回联系人 王老师",
-          (body.get("data") or {}).get("service_name") == "王老师",
-          str(body.get("data")))
+    if want_teacher:
+        check("返回联系电话 = pth_teacher 里的电话",
+              (body.get("data") or {}).get("service_phone") == want_teacher["phone"],
+              str(body.get("data")))
+        check("返回联系人 = pth_teacher 里的姓名",
+              (body.get("data") or {}).get("service_name") == want_teacher["name"],
+              str(body.get("data")))
 
     # ---------- 12. 预支付：无 openid 时应报错而不是崩 ----------
     section("12. POST /pth/order/prepay —— 无有效 openid 时的表现")
