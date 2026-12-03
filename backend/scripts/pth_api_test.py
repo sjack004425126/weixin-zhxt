@@ -376,9 +376,47 @@ def main():
               (body.get("data") or {}).get("service_name") == want_teacher["name"],
               str(body.get("data")))
 
+    # ---------- 11.5 退款历史对用户不可见 ----------
+    section("11.5 退款单不进 history（只展示缴费成功且未退款的记录）")
+    # 造一张「已缴 + 已退款」的单（唯一索引 UX_pth_payinfo_pc_person 对退款单豁免）
+    try:
+        with db_manager.get_db_session() as db:
+            # 先把已有单改成「已缴 + 已退款」腾出索引位
+            db.execute(text(
+                "UPDATE pth_payinfo SET o_status=1, o_tk_status=2, o_close=0, o_delete=0 "
+                "WHERE o_phone=:p"), {"p": phone})
+            # 再插一张「已缴 + 未退款」的新单（占索引位）
+            db.execute(text(
+                "INSERT INTO pth_payinfo (o_order_no,o_money,o_paytype,o_type,o_status,"
+                "o_tk_status,o_close,o_delete,o_addtime,o_pc,o_person_id,o_name,o_phone,"
+                "o_id_type,o_id_type_label,o_submit_count,o_material_count,o_audit_status) "
+                "SELECT 'PTHPAID_B',1000,'weixin',1,1,0,0,0,GETDATE(),o_pc,o_person_id,"
+                "o_name,o_phone,o_id_type,o_id_type_label,1,0,1 "
+                "FROM pth_payinfo WHERE o_phone=:p AND o_id=(SELECT MIN(o_id) FROM pth_payinfo WHERE o_phone=:p)"),
+                {"p": phone})
+            db.flush()
+        sc, body = api("GET", "/pth/my/order", headers=headers)
+        d = body.get("data") or {}
+        hist = d.get("history") or []
+        check("success=True", body.get("success") is True, str(body)[:200])
+        check("history 不含已退款的单",
+              not any((h.get("refund_status") or 0) > 0 for h in hist),
+              str([(h.get("order_no"), h.get("refund_status")) for h in hist]))
+        check("history 里都是缴费成功且未退款的单",
+              all(h.get("pay_status") == 1 and (h.get("refund_status") or 0) == 0
+                  for h in hist),
+              str([(h.get("order_no"), h.get("pay_status"), h.get("refund_status"))
+                   for h in hist]))
+        check("已缴未退的单在 history 里",
+              any(h.get("order_no") == "PTHPAID_B" for h in hist),
+              str([h.get("order_no") for h in hist]))
+    except Exception as e:
+        check("退款历史校验", False, str(e)[:200])
+
     # ---------- 12. 预支付：无 openid 时应报错而不是崩 ----------
     section("12. POST /pth/order/prepay —— 无有效 openid 时的表现")
-    cur_order_no = d.get("order_no")
+    sc, body = api("GET", "/pth/my/order", headers=headers)
+    cur_order_no = ((body.get("data") or {}).get("order") or {}).get("order_no")
     sc, body = api("POST", "/pth/order/prepay", headers=headers,
                    json={"order_no": cur_order_no, "login_code": "fake-code"})
     check("HTTP 200（不 500）", sc == 200, f"got {sc} body={str(body)[:150]}")

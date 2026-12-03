@@ -939,15 +939,10 @@ page {
   color: var(--muted);
 }
 
-/* 动态类名：history-state--{{item.refund_status > 0 ? 'refunded' : 'paid'}} */
+/* 历史记录状态：后端只返回「缴费成功且未退款」的记录 */
 .history-state--paid {
   background: var(--success-soft);
   color: var(--success);
-}
-
-.history-state--refunded {
-  background: var(--warn-soft);
-  color: var(--warn);
 }
 
 /* ==========================================================================
@@ -999,37 +994,8 @@ page {
 }
 
 /* ==========================================================================
-   18. 已退款提示（回到表单时）
+   18. 缴费记录状态
    ========================================================================== */
-
-.refund-notice {
-  display: flex;
-  align-items: flex-start;
-  gap: 16rpx;
-  padding: 24rpx 28rpx;
-  margin-bottom: 20rpx;
-  border: 2rpx solid #FDE68A;
-  border-radius: var(--radius-card);
-  background: #FFFBEB;
-}
-
-.refund-notice-body {
-  flex: 1;
-}
-
-.refund-notice-title {
-  font-size: 27rpx;
-  font-weight: 600;
-  color: #92400E;
-  line-height: 1.4;
-}
-
-.refund-notice-desc {
-  margin-top: 6rpx;
-  font-size: 23rpx;
-  color: #A16207;
-  line-height: 1.6;
-}
 
 /* ==========================================================================
    19. 应缴费用（信息确认页）

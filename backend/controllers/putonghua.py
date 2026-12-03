@@ -679,10 +679,10 @@ async def get_my_order(
     db: Session = DatabaseDep,
     redis_client=RedisDep,
 ):
-    """查询当前认证用户的报名/缴费信息 + 历史材料。
+    """查询当前认证用户的报名/缴费信息 + 历史记录。
 
     - 有效单（未关闭未退款未删除）优先取最新一条
-    - 若有效单不存在但存在已退款的历史单，一并返回，供前端展示「已退款可重提」
+    - history 只返回「缴费成功且未退款」的记录（用户侧不展示退款历史）
     """
     session = _require_session(redis_client, x_pth_session)
 
@@ -694,10 +694,17 @@ async def get_my_order(
     # 未支付单按最新收费标准同步金额（已支付单保持历史金额不变）
     pth.sync_unpaid_order_amount(db, active)
 
-    # 历史单（含已退款/已关闭），按时间倒序
+    # 历史单：**只展示「缴费成功且未退款」**的记录
+    # （已退款/未支付/已关闭的单都不算，用户侧无需感知退款历史）
     history = (
         db.query(PthPayinfo)
-        .filter(PthPayinfo.o_pc == batch_id, PthPayinfo.o_person_id == person_id)
+        .filter(
+            PthPayinfo.o_pc == batch_id,
+            PthPayinfo.o_person_id == person_id,
+            PthPayinfo.o_status == 1,       # 缴费成功
+            PthPayinfo.o_tk_status == 0,    # 未退款
+            PthPayinfo.o_delete == 0,
+        )
         .order_by(PthPayinfo.o_id.desc())
         .limit(10)
         .all()

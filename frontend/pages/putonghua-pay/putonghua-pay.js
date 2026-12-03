@@ -49,8 +49,7 @@ createPage({
     // ---- 缴费单 ----
     order: null,
     orderStatus: '',
-    refunded: false,         // 有退款历史单 → 顶部提示
-    history: [],
+    history: [],             // 只含「缴费成功且未退款」的记录
 
     submitting: false,
     paying: false
@@ -99,7 +98,6 @@ createPage({
           view: V_AUTH,
           order: null,
           orderStatus: '',
-          refunded: false,
           history: [],
           person: null,
           personInitial: '',
@@ -259,7 +257,6 @@ createPage({
       arriveTime: data.arrive_time || (data.person && data.person.arrive_time) || '',
       servicePhone: data.service_phone || this.data.servicePhone,
       servicePhoneName: data.service_phone_name || this.data.servicePhoneName,
-      refunded: false,
       view: V_CONFIRM
     });
     this.showSuccess('认证成功');
@@ -278,13 +275,11 @@ createPage({
       const person = (data && data.person) || this.data.person;
       const fee = (data && data.fee) || this.data.fee;
 
-      // 退款单不计入有效单，但要给用户明确反馈「已退款，可重新缴费」
-      const refunded = !order && history.some(h => h.refunded || h.refund_status > 0);
-
+      // 退款单不计入有效单。用户侧无需感知退款历史：
+      // 「当前这次算下来还没缴费」就直接引导去缴费。
       this.setData({
         order,
         history,
-        refunded,
         person: person || null,
         personInitial: this._initialOf(person),
         fee: fee || null,
@@ -307,9 +302,8 @@ createPage({
           }).catch(() => {});
         }
       } else if (silent) {
-        // 有 session 但没有有效单 → 回到信息确认页
+        // 有 session 但没有有效单 → 回到信息确认页（引导缴费）
         this.setData({ view: V_CONFIRM });
-        if (refunded) this.showInfo('原缴费已退款，可重新发起缴费');
       }
     } catch (err) {
       const msg = err.message || '';
