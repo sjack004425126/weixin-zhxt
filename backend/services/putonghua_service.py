@@ -145,9 +145,16 @@ def mark_order_paid(
     幂等：已支付且已有 o_trade_no 时不重复写。已支付但缺 o_trade_no 时
     仍补齐（修复历史数据 / 回调丢失的场景）。
 
+    **已退款的单（o_tk_status>0）不再改状态**：退款后用户会重新下单，
+    迟到的支付回调不应把旧单「复活」成已支付。
+
     返回是否发生了变更。
     """
     if not order:
+        return False
+    if (order.o_tk_status or 0) > 0:
+        logger.warning("[pth] 订单已退款，忽略迟到的支付回调 order_no=%s",
+                       order.o_order_no)
         return False
     changed = False
     if (order.o_status or 0) != 1:
@@ -655,9 +662,18 @@ def serialize_materials(db: Session, pay_id: int) -> List[Dict[str, Any]]:
 
 
 def serialize_order(order: Optional[PthPayinfo]) -> Optional[Dict[str, Any]]:
-    """缴费单 → 前端友好的 dict。"""
+    """缴费单 → 前端友好的 dict。
+
+    「有效订单」= 缴费成功（o_status=1）且未退款（o_tk_status=0）。
+    已退款的单（无论之前是否付过钱）都不算有效订单 —— 用户侧不展示，
+    避免用户误以为「交了多次」。因此这里把 pay_status 归一化：
+      已退款 → 0（视为未缴费，需要重新缴）
+      未退款且已支付 → 1
+    """
     if not order:
         return None
+    refunded = (order.o_tk_status or 0) > 0
+    paid = (order.o_status or 0) == 1 and not refunded
     return {
         "order_no": order.o_order_no,
         "trade_no": order.o_trade_no or "",
@@ -669,15 +685,19 @@ def serialize_order(order: Optional[PthPayinfo]) -> Optional[Dict[str, Any]]:
         "id_type_label": order.o_id_type_label or "",
         "amount_fen": order.o_money or 0,
         "amount_yuan": round((order.o_money or 0) / 100, 2),
-        "pay_status": order.o_status,
+        # 归一化后的缴费状态：已退款的单按「未缴费」处理
+        "pay_status": 1 if paid else 0,
+        # 原始退款状态（管理端/排查用，用户侧不据此展示）
         "refund_status": order.o_tk_status,
+        # 是否有效订单（缴费成功且未退款）
+        "is_valid": paid,
         "audit_status": order.o_audit_status,
         "audit_remark": order.o_audit_remark or "",
         "submit_count": order.o_submit_count or 1,
         "material_count": order.o_material_count or 0,
         "created_at": order.o_addtime.strftime("%Y-%m-%d %H:%M:%S") if order.o_addtime else "",
         "paid_at": order.o_paytime.strftime("%Y-%m-%d %H:%M:%S") if order.o_paytime else "",
-        "refunded": (order.o_tk_status or 0) > 0,
+        "refunded": refunded,
         "can_resubmit": can_resubmit(order),
     }
 

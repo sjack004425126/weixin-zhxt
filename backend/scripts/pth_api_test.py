@@ -410,13 +410,65 @@ def main():
         check("已缴未退的单在 history 里",
               any(h.get("order_no") == "PTHPAID_B" for h in hist),
               str([h.get("order_no") for h in hist]))
+        check("history 各项 is_valid=True",
+              all(h.get("is_valid") is True for h in hist),
+              str([(h.get("order_no"), h.get("is_valid")) for h in hist]))
+        # 已退款的单：序列化时 pay_status 应归一化为 0（视为未缴费）
+        sc, body = api("GET", "/pth/order/status",
+                       headers=headers, params={"order_no": "PTHPAID_B"})
+        d2 = body.get("data") or {}
+        check("已缴未退单的 pay_status=1", d2.get("pay_status") == 1,
+              str(d2.get("pay_status")))
+        check("已缴未退单的 is_valid=True", d2.get("is_valid") is True,
+              str(d2.get("is_valid")))
     except Exception as e:
         check("退款历史校验", False, str(e)[:200])
 
+    # ---------- 11.6 已退款的单 pay_status 归一化为 0 ----------
+    section("11.6 已退款单视为「未缴费」（pay_status 归一化）")
+    try:
+        with db_manager.get_db_session() as db:
+            db.execute(text(
+                "UPDATE pth_payinfo SET o_status=1, o_tk_status=2, o_close=0, o_delete=0 "
+                "WHERE o_phone=:p"), {"p": phone})
+            db.flush()
+        # 找一个已退款的单号来查状态
+        with db_manager.get_db_session() as db:
+            row = db.execute(text(
+                "SELECT TOP 1 o_order_no FROM pth_payinfo WHERE o_phone=:p "
+                "AND o_tk_status=2 ORDER BY o_id DESC"), {"p": phone}).fetchone()
+        if row:
+            sc, body = api("GET", "/pth/order/status",
+                           headers=headers, params={"order_no": row[0]})
+            d2 = body.get("data") or {}
+            check("已退款单的 pay_status=0（不当作已缴费）",
+                  d2.get("pay_status") == 0, str(d2.get("pay_status")))
+            check("已退款单的 is_valid=False",
+                  d2.get("is_valid") is False, str(d2.get("is_valid")))
+        else:
+            print("  [SKIP] 没有已退款的单可查")
+    except Exception as e:
+        check("已退款单归一化", False, str(e)[:200])
+
     # ---------- 12. 预支付：无 openid 时应报错而不是崩 ----------
     section("12. POST /pth/order/prepay —— 无有效 openid 时的表现")
-    sc, body = api("GET", "/pth/my/order", headers=headers)
-    cur_order_no = ((body.get("data") or {}).get("order") or {}).get("order_no")
+    # 先确保有且只有一张「未支付」的有效单
+    # （11.5 / 11.6 造过多张单，唯一索引 UX_pth_payinfo_pc_person 会拦）
+    try:
+        with db_manager.get_db_session() as db:
+            db.execute(text(
+                "DELETE FROM pth_payinfo WHERE o_phone=:p AND o_order_no<>'PTHPAID_B'"),
+                {"p": phone})
+            db.execute(text(
+                "UPDATE pth_payinfo SET o_status=0, o_tk_status=0, o_close=0, o_delete=0 "
+                "WHERE o_phone=:p"), {"p": phone})
+            db.flush()
+        sc, body = api("GET", "/pth/my/order", headers=headers)
+        cur_order_no = ((body.get("data") or {}).get("order") or {}).get("order_no")
+        check("能取到待缴费单", bool(cur_order_no), str(cur_order_no))
+    except Exception as e:
+        check("准备待缴费单", False, str(e)[:200])
+        cur_order_no = None
     sc, body = api("POST", "/pth/order/prepay", headers=headers,
                    json={"order_no": cur_order_no, "login_code": "fake-code"})
     check("HTTP 200（不 500）", sc == 200, f"got {sc} body={str(body)[:150]}")

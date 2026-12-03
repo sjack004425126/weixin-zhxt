@@ -271,7 +271,11 @@ createPage({
     try {
       const data = await pth.getMyOrder();
       const order = (data && data.order) || null;
-      const history = (data && data.history) || [];
+      // 只展示「缴费成功且未退款」的有效记录（后端已过滤，前端再兜一层，
+      // 避免用户看到多笔缴费、误以为交了多次）
+      const history = ((data && data.history) || [])
+        .filter((h) => h && h.is_valid !== false && h.pay_status === 1
+                        && !(h.refund_status > 0));
       const person = (data && data.person) || this.data.person;
       const fee = (data && data.fee) || this.data.fee;
 
@@ -320,6 +324,8 @@ createPage({
 
   _deriveStatus(order) {
     if (!order) return '';
+    // 有效订单 = 缴费成功且未退款（后端已把 pay_status 归一化，这里再兜一层）
+    if (order.refund_status > 0) return ST.UNPAID;
     if (order.pay_status === 1) return ST.PAID;
     return ST.UNPAID;
   },
