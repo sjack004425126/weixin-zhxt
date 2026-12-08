@@ -1,5 +1,7 @@
 # 真密钥绝不进仓
 backend/.env
+backend/.env.local
+backend/.env.*.local
 
 # 日志/运行时数据
 logs/

@@ -307,9 +307,10 @@ class HikvisionSyncService:
 
         流程：
             1. 按 student_id + student_type 查学生（拿真实 sfzh）
-            2. 按 student_type 选 headphoto 子目录（zz→vocational, oa→open）
-            3. 拼 DB 路径 ``<bucket>/headphoto/<subdir>/<sfzh>.jpg``
-            4. 委托 ``sync_photo_from_minio`` 拉照片 + 同步到海康
+            2. 按 student_type 选照片路径
+               - zz（中职）  → headphoto/vocational/<sfzh>.jpg
+               - oa（开放）  → kdxs_ks_zp/<学号>.jpg   ← 约定学号作文件名
+            3. 委托 ``sync_photo_from_minio`` 拉照片 + 同步到海康
         """
         ZzXs, OaXs = _load_models()
         db = _session_factory()()
@@ -327,9 +328,16 @@ class HikvisionSyncService:
                 return {"success": False, "message": f"学生缺少身份证号: id={student_id}"}
 
             ms = _minio_service()
-            subdir = ms.user_type_to_headphoto_subdir(student_type)
-            key = ms._headphoto_key(sfzh, subdir)
-            db_path = f"{ms.BUCKET_PRIVATE}/{key}"
+            if student_type != "zz":
+                # 开放大学学生：照片按**学号**存放（kdxs_ks_zp/<学号>.jpg）
+                student_no = (row.xs_xh or "").strip()
+                if not student_no:
+                    return {"success": False, "message": f"学生缺少学号: id={student_id}"}
+                db_path = ms.student_photo_db_path(student_no)
+            else:
+                subdir = ms.user_type_to_headphoto_subdir(student_type)
+                key = ms._headphoto_key(sfzh, subdir)
+                db_path = f"{ms.BUCKET_PRIVATE}/{key}"
             logger.info(f"sync_by_student_id: type={student_type}, id={student_id}, sfzh={sfzh}, path={db_path}")
             return await self.sync_photo_from_minio(sfzh, db_path, face_id)
         except Exception as e:

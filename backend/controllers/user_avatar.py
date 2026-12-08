@@ -8,8 +8,8 @@
   - packageTeacher/pages/vocational-teacher-home/vocational-teacher-home（中职教师）
 
 头像存储位置（与历史保持一致）：
-  - 开放大学学生：私有桶  headphoto/open/<sfzh>.jpg
-  - 中职学生    ：私有桶  headphoto/vocational/<sfzh>.jpg
+  - 开放大学学生：zhxt 桶  kdxs_ks_zp/<学号>.jpg   ← 约定学号作文件名
+  - 中职学生    ：zhxt 桶  headphoto/vocational/<sfzh>.jpg
   - 教师        ：zhxt 桶  teacher_head_photo/<t_yhm>.jpg
 
 统一处理流水线（与原 packageStudent/pages/photo-upload 页面一致）：
@@ -33,8 +33,10 @@ from common.auth import verify_token_and_get_payload
 from init.dependencies import DatabaseDep
 from models.models import Student, Teacher, ZzXs
 from services.minio_service import (
+    check_open_student_photo_exists,
     check_photo_exists,
     check_teacher_headphoto_exists,
+    get_open_student_photo_url,
     get_photo_url,
     get_teacher_headphoto_url,
     user_type_to_headphoto_subdir,
@@ -70,6 +72,7 @@ def _resolve_subject(current_user: dict, db: Session) -> Optional[dict]:
             "subject_type": open_student | vocational_student | teacher,
             "sfzh":        身份证号（教师可能为空 → 不同步海康）,
             "identifier":  学生=身份证号；教师=工号(t_yhm),
+            "student_no":  开放大学学生=学号(xs_xh)；其它主体为空,
             "name":        姓名,
         }
     """
@@ -84,6 +87,7 @@ def _resolve_subject(current_user: dict, db: Session) -> Optional[dict]:
             "subject_type": SUBJECT_TEACHER,
             "sfzh": (current_user.get("t_sfzh") or (teacher.t_sfzh if teacher else "")) or "",
             "identifier": t_yhm,
+            "student_no": "",
             "name": (current_user.get("t_xm") or (teacher.t_xm if teacher else "")) or "",
         }
 
@@ -93,12 +97,16 @@ def _resolve_subject(current_user: dict, db: Session) -> Optional[dict]:
     if sfzh:
         if user_type in (SUBJECT_VOCATIONAL_STUDENT, "vocational", "zz"):
             subject_type = SUBJECT_VOCATIONAL_STUDENT
+            student_no = ""
         else:
             subject_type = SUBJECT_OPEN_STUDENT
+            # 开放大学学生照片按**学号**存放（kdxs_ks_zp/<学号>.jpg）
+            student_no = (current_user.get("xs_xh") or "").strip()
         return {
             "subject_type": subject_type,
             "sfzh": sfzh,
             "identifier": sfzh,
+            "student_no": student_no,
             "name": current_user.get("xs_xm") or current_user.get("xm") or "",
         }
 
@@ -113,6 +121,7 @@ def _resolve_subject(current_user: dict, db: Session) -> Optional[dict]:
                 "subject_type": SUBJECT_OPEN_STUDENT,
                 "sfzh": row.xs_sfzh or "",
                 "identifier": row.xs_sfzh or "",
+                "student_no": (row.xs_xh or "").strip(),
                 "name": row.xs_xm or "",
             }
         return None
@@ -125,6 +134,7 @@ def _resolve_subject(current_user: dict, db: Session) -> Optional[dict]:
                 "subject_type": SUBJECT_VOCATIONAL_STUDENT,
                 "sfzh": row.sfzh or "",
                 "identifier": row.sfzh or "",
+                "student_no": "",
                 "name": row.xm or "",
             }
         return None
@@ -155,6 +165,11 @@ async def get_my_avatar(
         can_upload:  是否允许上传（恒为 True，允许覆盖更新）
         subject_type: open_student / vocational_student / teacher
         name:        用户姓名
+
+    存储位置：
+        开放大学学生 → zhxt 桶 kdxs_ks_zp/<学号>.jpg
+        中职学生      → zhxt 桶 headphoto/vocational/<身份证号>.jpg
+        教师          → zhxt 桶 teacher_head_photo/<工号>.jpg
     """
     try:
         subject = _resolve_subject(current_user, db)
@@ -167,6 +182,15 @@ async def get_my_avatar(
             identifier = subject["identifier"]
             exists = check_teacher_headphoto_exists(identifier)
             photo_url = get_teacher_headphoto_url(identifier) if exists else None
+        elif subject_type == SUBJECT_OPEN_STUDENT:
+            # 开放大学学生：按**学号**定位 kdxs_ks_zp/<学号>.jpg
+            # （找不到时兜底历史路径 headphoto/open/<身份证号>.jpg）
+            student_no = subject.get("student_no") or ""
+            if not student_no:
+                return {"success": False, "msg": "当前用户缺少学号，无法定位头像", "data": None}
+            sfzh = subject.get("sfzh") or ""
+            exists = check_open_student_photo_exists(student_no, sfzh)
+            photo_url = get_open_student_photo_url(student_no, sfzh) if exists else None
         else:
             identifier = subject["identifier"]
             if not identifier:
@@ -230,6 +254,10 @@ async def upload_my_avatar(
 
         if subject["subject_type"] != SUBJECT_TEACHER and not subject["identifier"]:
             return {"success": False, "msg": "当前用户缺少身份证号，无法上传头像", "data": None}
+        # 开放大学学生按学号定位文件，缺学号无法上传
+        if (subject["subject_type"] == SUBJECT_OPEN_STUDENT
+                and not subject.get("student_no")):
+            return {"success": False, "msg": "当前用户缺少学号，无法上传头像", "data": None}
 
         from services.beauty_params import build_beauty_params
         from services.photo_task_service import create_avatar_task
@@ -247,6 +275,7 @@ async def upload_my_avatar(
             subject_type=subject["subject_type"],
             sfzh=subject["sfzh"],
             identifier=subject["identifier"],
+            student_no=subject.get("student_no") or "",
             size_name=size_name,
             bg_color_name=bg_color_name,
             beauty=beauty,

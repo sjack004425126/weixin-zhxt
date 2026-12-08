@@ -393,6 +393,128 @@ HEADPHOTO_DIR_TEACHER = "headphoto/teacher"
 HEADPHOTO_LEGACY_KEY = "{sfzh}.jpg"
 
 
+# ============================================================
+# 开放大学学生照片（zhxt 桶 kdxs_ks_zp/<学号>.jpg）
+# ============================================================
+# 开放大学学生的正式照片统一存放在 zhxt 桶的 kdxs_ks_zp 目录，
+# **约定学号（xs_xh）作为照片文件名**，与管理端 zhxt 完全一致
+# （见 zhxt: app/services/file_storage/student_photo_storage.py）。
+#
+# 历史说明：小程序端头像上传原先写的是 headphoto/open/<身份证号>.jpg，
+# 与管理端/海康同步读取的 kdxs_ks_zp/<学号>.jpg 不是同一份，
+# 导致「已采集照片」的学生在个人中心仍显示无头像。
+# 现统一到 kdxs_ks_zp/<学号>.jpg。
+KDXS_KS_ZP_DIR = "kdxs_ks_zp"
+# 学号文件名后缀
+KDXS_KS_ZP_EXT = ".jpg"
+
+
+def student_photo_key(student_no: str, ext: str = KDXS_KS_ZP_EXT) -> str:
+    """开放大学学生照片在 zhxt 桶内的 object key（不含桶名）。
+
+    例：``kdxs_ks_zp/1852001254894.jpg``
+    """
+    return f"{KDXS_KS_ZP_DIR}/{student_no}{ext}"
+
+
+def student_photo_db_path(student_no: str, ext: str = KDXS_KS_ZP_EXT) -> str:
+    """开放大学学生照片的数据库存储路径 ``<bucket>/<key>``。"""
+    return f"{BUCKET_ZHXT}/{student_photo_key(student_no, ext)}"
+
+
+def check_student_photo_exists(student_no: str, ext: str = KDXS_KS_ZP_EXT) -> bool:
+    """开放大学学生照片是否存在（zhxt 桶 kdxs_ks_zp/<学号>.jpg）。"""
+    if not student_no:
+        return False
+    try:
+        gateway.client.stat_object(BUCKET_ZHXT, student_photo_key(student_no, ext))
+        return True
+    except Exception:
+        return False
+
+
+def get_student_photo_url(student_no: str, ext: str = KDXS_KS_ZP_EXT) -> str:
+    """开放大学学生照片的 SigV4 预签名 URL（``/object/zhxt/kdxs_ks_zp/...``）。
+
+    与 :func:`resolve_url` 一样返回相对路径，由前端拼 BASE_URL。
+    """
+    if not student_no:
+        return ""
+    return resolve_url(student_photo_db_path(student_no, ext))
+
+
+def check_open_student_photo_exists(
+    student_no: str,
+    sfzh: str = "",
+    ext: str = KDXS_KS_ZP_EXT,
+) -> bool:
+    """开放大学学生照片是否存在（**含历史兜底**）。
+
+    优先按学号查 ``kdxs_ks_zp/<学号>.jpg``；
+    找不到时，若给了身份证号，再尝试历史路径 ``headphoto/open/<身份证号>.jpg``
+    （早期小程序端上传产生的那批，避免老照片"消失"）。
+    """
+    if check_student_photo_exists(student_no, ext):
+        return True
+    if sfzh:
+        try:
+            gateway.client.stat_object(
+                BUCKET_ZHXT, f"{HEADPHOTO_DIR_OPEN}/{sfzh}.jpg",
+            )
+            return True
+        except Exception:
+            return False
+    return False
+
+
+def get_open_student_photo_url(
+    student_no: str,
+    sfzh: str = "",
+    ext: str = KDXS_KS_ZP_EXT,
+) -> str:
+    """开放大学学生照片的 SigV4 预签名 URL（**含历史兜底**）。
+
+    优先返回 ``kdxs_ks_zp/<学号>.jpg`` 的签名 URL；
+    该文件不存在时回退到历史 ``headphoto/open/<身份证号>.jpg``。
+    """
+    if not student_no:
+        return ""
+    if check_student_photo_exists(student_no, ext):
+        return resolve_url(student_photo_db_path(student_no, ext))
+    if sfzh:
+        legacy_db_path = f"{BUCKET_ZHXT}/{HEADPHOTO_DIR_OPEN}/{sfzh}.jpg"
+        try:
+            gateway.client.stat_object(
+                BUCKET_ZHXT, f"{HEADPHOTO_DIR_OPEN}/{sfzh}.jpg",
+            )
+            return resolve_url(legacy_db_path)
+        except Exception:
+            pass
+    # 都没有：仍返回规范路径的预签名（前端会拿到 404），保持调用方一致行为
+    return resolve_url(student_photo_db_path(student_no, ext))
+
+
+def upload_student_photo(
+    student_no: str,
+    file_content: bytes,
+    content_type: str = "image/jpeg",
+    ext: str = KDXS_KS_ZP_EXT,
+) -> str:
+    """上传开放大学学生照片到 zhxt 桶 kdxs_ks_zp 目录（同名覆盖）。
+
+    返回数据库存储路径 ``<bucket>/<key>``。
+    """
+    if not student_no:
+        raise ValueError("学号为空，无法定位学生照片")
+    object_key = student_photo_key(student_no, ext)
+    db_path = student_photo_db_path(student_no, ext)
+    gateway.client.put_object(
+        BUCKET_ZHXT, object_key, BytesIO(file_content), len(file_content), content_type,
+    )
+    logger.info("学生照片上传: %s", db_path)
+    return db_path
+
+
 def user_type_to_headphoto_subdir(user_type: str | None) -> str:
     """根据 user_type 返回头像在 MinIO 上的子目录（不含私有桶名）。
 
@@ -1101,6 +1223,15 @@ __all__ = [
     "HEADPHOTO_DIR_TEACHER",
     "HEADPHOTO_LEGACY_KEY",
     "user_type_to_headphoto_subdir",
+    # 开放大学学生照片（zhxt 桶 kdxs_ks_zp/<学号>.jpg）
+    "KDXS_KS_ZP_DIR",
+    "student_photo_key",
+    "student_photo_db_path",
+    "check_student_photo_exists",
+    "get_student_photo_url",
+    "upload_student_photo",
+    "check_open_student_photo_exists",
+    "get_open_student_photo_url",
     # 教师头像（zhxt 桶专用）
     "BUCKET_ZHXT",
     "MINIO_BUCKET_ZHXT",

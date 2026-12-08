@@ -171,9 +171,31 @@ async def _process_photo_pipeline(
         # ---- 2. 上传 MinIO ----
         _update(task_key, status=TaskStatus.UPLOADING, progress=55, step="正在上传 MinIO...")
 
-        from services.minio_service import upload_photo, user_type_to_headphoto_subdir
-        subdir = user_type_to_headphoto_subdir(user_type)
-        await asyncio.to_thread(upload_photo, sfzh, processed_content, "image/jpeg", subdir)
+        from services.minio_service import (
+            upload_photo,
+            upload_student_photo,
+            user_type_to_headphoto_subdir,
+        )
+
+        if user_type == "vocational":
+            # 中职学生：headphoto/vocational/<sfzh>.jpg
+            subdir = user_type_to_headphoto_subdir("vocational")
+            await asyncio.to_thread(upload_photo, sfzh, processed_content, "image/jpeg", subdir)
+        else:
+            # 开放大学学生：kdxs_ks_zp/<学号>.jpg（与管理端一致，约定学号作文件名）
+            from init.dependencies import get_db_sync as _get_db_sync
+            from models.models import Student as _Student
+            _db = _get_db_sync()
+            try:
+                _row = _db.query(_Student).filter_by(xs_sfzh=sfzh).first()
+                _student_no = (_row.xs_xh or "").strip() if _row else ""
+            finally:
+                _db.close()
+            if not _student_no:
+                raise ValueError(f"未找到学号，无法定位学生照片文件: sfzh={sfzh}")
+            await asyncio.to_thread(
+                upload_student_photo, _student_no, processed_content, "image/jpeg"
+            )
         _update(task_key, progress=75, step="上传 MinIO 完成")
 
         # ---- 3. 更新 DB ----
@@ -235,8 +257,21 @@ async def _process_photo_pipeline(
             logger.error(f"海康同步异常 sfzh={sfzh}: {hk_err}")
 
         # ---- 5. 完成 ----
-        from services.minio_service import get_photo_url as _signed_photo_url
-        photo_url = _signed_photo_url(sfzh, subdir=subdir)
+        if user_type == "vocational":
+            from services.minio_service import get_photo_url as _signed_photo_url
+            photo_url = _signed_photo_url(sfzh, subdir="headphoto/vocational")
+        else:
+            from services.minio_service import get_open_student_photo_url as _open_photo_url
+            from init.dependencies import get_db_sync as _get_db_sync2
+            from models.models import Student as _Student2
+            _db2 = _get_db_sync2()
+            try:
+                _row2 = _db2.query(_Student2).filter_by(xs_sfzh=sfzh).first()
+                _student_no2 = (_row2.xs_xh or "").strip() if _row2 else ""
+            finally:
+                _db2.close()
+            # 含历史兜底（headphoto/open/<身份证>.jpg）
+            photo_url = _open_photo_url(_student_no2, sfzh) if _student_no2 else ""
 
         _update(
             task_key,
@@ -320,6 +355,7 @@ async def create_avatar_task(
     subject_type: str,
     sfzh: str,
     identifier: str,
+    student_no: str = "",
     size_name: str = "two_inch",
     bg_color_name: str = "blue",
     beauty: Optional[Dict[str, Any]] = None,
@@ -331,6 +367,7 @@ async def create_avatar_task(
         subject_type: open_student / vocational_student / teacher
         sfzh:         身份证号（教师可为空 → 不做海康同步）
         identifier:   学生=身份证号；教师=工号(t_yhm)
+        student_no:   开放大学学生=学号(xs_xh)（照片按学号存 kdxs_ks_zp/<学号>.jpg）
         size_name:    尺寸名称
         bg_color_name:背景色
         beauty:       美颜参数
@@ -347,6 +384,7 @@ async def create_avatar_task(
         "subject_type": subject_type,
         "sfzh": sfzh,
         "identifier": identifier,
+        "student_no": student_no,
         "size_name": size_name,
         "bg_color_name": bg_color_name,
         "beauty": beauty or {},
@@ -359,7 +397,7 @@ async def create_avatar_task(
 
     asyncio.create_task(
         _process_avatar_pipeline(
-            task_id, file_content, subject_type, sfzh, identifier,
+            task_id, file_content, subject_type, sfzh, identifier, student_no,
             size_name, bg_color_name, beauty or {},
         )
     )
@@ -374,8 +412,9 @@ async def _process_avatar_pipeline(
     subject_type: str,
     sfzh: str,
     identifier: str,
-    size_name: str,
-    bg_color_name: str,
+    student_no: str = "",
+    size_name: str = "two_inch",
+    bg_color_name: str = "blue",
     beauty: Optional[Dict[str, Any]] = None,
 ):
     """头像处理流水线：抠图+美颜 → 上传 MinIO → 更新 DB → 同步海康。"""
@@ -419,8 +458,10 @@ async def _process_avatar_pipeline(
 
         from services.minio_service import (
             get_photo_url as _signed_photo_url,
+            get_student_photo_url,
             get_teacher_headphoto_url,
             upload_photo,
+            upload_student_photo,
             upload_teacher_headphoto,
             user_type_to_headphoto_subdir,
         )
@@ -434,10 +475,19 @@ async def _process_avatar_pipeline(
                 ext="jpg",
             )
             photo_url = get_teacher_headphoto_url(identifier)
-        else:
-            subdir = user_type_to_headphoto_subdir(
-                "vocational" if subject_type == "vocational_student" else "open"
+        elif subject_type == "open_student":
+            # 开放大学学生：存 zhxt 桶 kdxs_ks_zp/<学号>.jpg（与管理端一致）
+            if not student_no:
+                raise ValueError("缺少学号，无法定位学生照片文件")
+            await asyncio.to_thread(
+                upload_student_photo,
+                student_no,
+                processed_content,
+                "image/jpeg",
             )
+            photo_url = get_student_photo_url(student_no)
+        else:
+            subdir = user_type_to_headphoto_subdir("vocational")
             await asyncio.to_thread(
                 upload_photo, identifier, processed_content, "image/jpeg", subdir
             )
